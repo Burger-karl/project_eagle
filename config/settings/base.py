@@ -46,6 +46,7 @@ LOCAL_APPS = [
     "apps.reporting",
     "apps.excel_intake",
     "apps.dashboard",
+    "apps.compliance",
 ]
 
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
@@ -233,10 +234,13 @@ FIRS_BASE_URL = (
 FIRS_API_KEY    = os.getenv("FIRS_API_KEY", "")
 FIRS_SECRET_KEY = os.getenv("FIRS_SECRET_KEY", "")
 FIRS_TIN        = os.getenv("FIRS_TIN", "")
-FIRS_DIGITAX_PARTY_ID = os.getenv(
-    "FIRS_DIGITAX_PARTY_ID",
-    "",
-)
+def env_value(name: str, default: str = "") -> str:
+    """os.getenv, but 'KEY=   # a comment' in .env counts as blank, not as the comment text."""
+    value = (os.getenv(name, default) or "").strip()
+    return "" if value.startswith("#") else value
+
+
+FIRS_DIGITAX_PARTY_ID = env_value("FIRS_DIGITAX_PARTY_ID")
 
 # ── Sage 200 API Configuration ────────────────────────────────
 SAGE200_CLIENT_ID     = os.getenv("SAGE200_CLIENT_ID", "")
@@ -244,6 +248,9 @@ SAGE200_CLIENT_SECRET = os.getenv("SAGE200_CLIENT_SECRET", "")
 SAGE200_SITE_ID       = os.getenv("SAGE200_SITE_ID", "")
 SAGE200_COMPANY_ID    = os.getenv("SAGE200_COMPANY_ID", "")
 SAGE200_API_BASE_URL  = os.getenv("SAGE200_API_BASE_URL", "")
+# PostAR.Id codes that are not tax invoices and are never sent to FIRS.
+# CBAR = cash book AR (customer receipts and refunds).
+SAGE200_EXCLUDED_TR_TYPES = [c for c in os.getenv("SAGE200_EXCLUDED_TR_TYPES", "CBAR").split(",") if c.strip()]
 
 # ── Client Company Info ───────────────────────────────────────
 CLIENT_COMPANY_NAME    = os.getenv("CLIENT_COMPANY_NAME", "")
@@ -359,26 +366,46 @@ else:
 
 # DigiTax
 DIGITAX_BASE_URL = os.getenv("DIGITAX_BASE_URL", "https://api.digitax.tech/ng/v1")
-DIGITAX_API_KEY  = os.getenv("DIGITAX_API_KEY", "")          # falls back to FIRS_API_KEY
+DIGITAX_API_KEY  = env_value("DIGITAX_API_KEY")          # falls back to FIRS_API_KEY
 # Permanent item registered on the DigiTax account (item_code must be unique,
 # so items are reused rather than created per invoice).
-DIGITAX_ITEM_ID  = os.getenv("DIGITAX_ITEM_ID", "item_01M35FEGT4SFJ4GKVN7PTXPN9A")
+DIGITAX_ITEM_ID  = env_value("DIGITAX_ITEM_ID")              # required: no default, a sandbox id must never reach live
+# Keys are the NRS tax category codes DigiTax publishes at /resources/tax-categories.
+# An item's own tax category should match the lines that use it.
 DIGITAX_ITEM_IDS = {
-    "STANDARD_VAT":   os.getenv("DIGITAX_ITEM_ID_STANDARD", ""),
-    "ZERO_RATED_VAT": os.getenv("DIGITAX_ITEM_ID_ZERO_RATED", ""),
-    "VAT_EXEMPT":     os.getenv("DIGITAX_ITEM_ID_EXEMPT", ""),
+    "STANDARD_VAT": env_value("DIGITAX_ITEM_ID_STANDARD"),
+    "ZERO_VAT":     env_value("DIGITAX_ITEM_ID_ZERO_RATED"),
+    "EXEMPTED":     env_value("DIGITAX_ITEM_ID_EXEMPT"),
 }
+# B2B/B2G buyers are created as DigiTax parties on first use; DigiTax requires an
+# email for a party. Used when the invoice carries no buyer email.
+DIGITAX_PARTY_FALLBACK_EMAIL = env_value("DIGITAX_PARTY_FALLBACK_EMAIL")
+DIGITAX_PARTY_SCAN_PAGES     = int(os.getenv("DIGITAX_PARTY_SCAN_PAGES", "25"))  # 20 parties per page
 
 # Interswitch — fill these from the Interswitch sandbox onboarding pack
-INTERSWITCH_BASE_URL      = os.getenv("INTERSWITCH_BASE_URL", "")
-INTERSWITCH_TOKEN_URL     = os.getenv("INTERSWITCH_TOKEN_URL", "")
-INTERSWITCH_SCOPE         = os.getenv("INTERSWITCH_SCOPE", "profile")
-INTERSWITCH_CLIENT_ID     = os.getenv("INTERSWITCH_CLIENT_ID", "")
-INTERSWITCH_CLIENT_SECRET = os.getenv("INTERSWITCH_CLIENT_SECRET", "")
-INTERSWITCH_SUBMIT_PATH_B2B = os.getenv("INTERSWITCH_SUBMIT_PATH_B2B", "")
-INTERSWITCH_SUBMIT_PATH_B2C = os.getenv("INTERSWITCH_SUBMIT_PATH_B2C", "")
-INTERSWITCH_STATUS_PATH     = os.getenv("INTERSWITCH_STATUS_PATH", "")   # e.g. /invoices/{id}
-INTERSWITCH_TIN_PATH        = os.getenv("INTERSWITCH_TIN_PATH", "")      # e.g. /taxpayers/{tin}/validate
+# Interswitch SwitchTax API (docs.interswitchgroup.com/docs/nrs-e-invoicing).
+# Interswitch issues these at onboarding: the base URL ({baseUrl} in their docs),
+# ClientId / ClientSecret, and the AggregatorId. One client acts for every taxpayer.
+INTERSWITCH_BASE_URL      = env_value("INTERSWITCH_BASE_URL").rstrip("/")
+INTERSWITCH_CLIENT_ID     = env_value("INTERSWITCH_CLIENT_ID")
+INTERSWITCH_CLIENT_SECRET = env_value("INTERSWITCH_CLIENT_SECRET")
+INTERSWITCH_AGGREGATOR_ID = env_value("INTERSWITCH_AGGREGATOR_ID")
+INTERSWITCH_ENVIRONMENT   = env_value("INTERSWITCH_ENVIRONMENT", "sandbox")   # sandbox | production
+# The taxpayer's NRS identity; ClientCompany.nrs_business_id / nrs_service_id override per client
+INTERSWITCH_BUSINESS_ID   = env_value("INTERSWITCH_BUSINESS_ID")
+INTERSWITCH_SERVICE_ID    = env_value("INTERSWITCH_SERVICE_ID")
+# Line classification: ISIC for services, or HSN for goods
+INTERSWITCH_ISIC_CODE        = env_value("INTERSWITCH_ISIC_CODE")
+INTERSWITCH_SERVICE_CATEGORY = env_value("INTERSWITCH_SERVICE_CATEGORY")
+INTERSWITCH_HSN_CODE         = env_value("INTERSWITCH_HSN_CODE")
+INTERSWITCH_PRODUCT_CATEGORY = env_value("INTERSWITCH_PRODUCT_CATEGORY")
+# Party details Interswitch requires that the client record / Sage may not have
+INTERSWITCH_SUPPLIER_PHONE          = env_value("INTERSWITCH_SUPPLIER_PHONE")
+INTERSWITCH_SUPPLIER_EMAIL          = env_value("INTERSWITCH_SUPPLIER_EMAIL")
+INTERSWITCH_SUPPLIER_CITY           = env_value("INTERSWITCH_SUPPLIER_CITY", "Lagos")
+INTERSWITCH_BUSINESS_DESCRIPTION    = env_value("INTERSWITCH_BUSINESS_DESCRIPTION")
+INTERSWITCH_CUSTOMER_FALLBACK_EMAIL = env_value("INTERSWITCH_CUSTOMER_FALLBACK_EMAIL")
+INTERSWITCH_CUSTOMER_FALLBACK_PHONE = env_value("INTERSWITCH_CUSTOMER_FALLBACK_PHONE")
 
 EXCEL_MAX_FILE_SIZE_MB = int(os.getenv("EXCEL_MAX_FILE_SIZE_MB", "10"))
 EXCEL_UPLOAD_DIR       = os.getenv("EXCEL_UPLOAD_DIR", "media/excel_uploads")
@@ -387,3 +414,22 @@ CLOUDFLARE_ALLOWED_IPS_ONLY   = os.getenv("CLOUDFLARE_ALLOWED_IPS_ONLY", "False"
 CLOUDFLARE_BLOCK_THREAT_SCORE = int(os.getenv("CLOUDFLARE_BLOCK_THREAT_SCORE", "50"))
 
 
+# ── System Integrator compliance (apps/compliance) ────────────
+# Identity shown on the dashboard, in compliance reports and on every audit record.
+# NITDA guideline s.12(ii): the SI licence number goes on every product delivered.
+SI_NAME            = env_value("SI_NAME", "Project Eagle")
+SI_LICENCE_NUMBER  = env_value("SI_LICENCE_NUMBER")          # blank until NITDA issues it
+# Fernet keys encrypting stored credentials (apps.core.fields). Comma-separated,
+# newest first. Production refuses to start without one.
+FIELD_ENCRYPTION_KEYS = env_value("FIELD_ENCRYPTION_KEYS")
+# ECDSA P-256 signing keys (apps.compliance.signing) are rotated after this many days.
+SI_KEY_MAX_AGE_DAYS = int(os.getenv("SI_KEY_MAX_AGE_DAYS", "365"))
+# Watchdog thresholds (apps.compliance.watchdog)
+SI_STUCK_MINUTES        = int(os.getenv("SI_STUCK_MINUTES", "30"))
+SI_STAMP_GRACE_HOURS    = int(os.getenv("SI_STAMP_GRACE_HOURS", "24"))
+SI_ALERT_REPEAT_MINUTES = int(os.getenv("SI_ALERT_REPEAT_MINUTES", "360"))
+
+CELERY_BEAT_SCHEDULE["compliance-watchdog"] = {
+    "task":     "apps.compliance.tasks.compliance_watchdog",
+    "schedule": 900,
+}

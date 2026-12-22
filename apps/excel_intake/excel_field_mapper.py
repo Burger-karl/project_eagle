@@ -11,6 +11,7 @@ import logging
 from decimal import Decimal
 from typing import Dict, Optional
 
+from apps.firs.amounts import finalise_amounts
 from apps.invoices.models import InvoiceType, DocumentType
 
 logger = logging.getLogger("apps.excel_intake")
@@ -91,6 +92,11 @@ class ExcelFieldMapper:
                 "original_currency": str(self.row.get("currency") or "NGN"),
                 "exchange_rate":     None,
             }
+
+            # Legacy 5% VAT -> 7.5%, lines reconciled to the sheet's net, VAT the
+            # way NRS computes it. Sets net/VAT/gross from the result.
+            finalise_amounts(mapped, invoice_net=net if net else None)
+            inv_type = mapped["invoice_type"]
 
             logger.debug(
                 f"[Excel Mapper] Mapped row {self.row.get('row_number')} | "

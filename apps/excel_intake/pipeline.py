@@ -15,6 +15,7 @@ from apps.excel_intake.models import (
 )
 from apps.excel_intake.excel_field_mapper import ExcelFieldMapper, MappingError
 from apps.firs.providers import get_provider
+from apps.compliance.gateway import transmit
 
 logger = logging.getLogger("apps.excel_intake")
 
@@ -155,7 +156,11 @@ class ExcelPipeline:
             # the original `mapped` for the UBL builder and store a JSON-safe copy.
             inv_record.mapped_data = json.loads(json.dumps(mapped, cls=DjangoJSONEncoder))
             inv_record.status      = ExcelRowStatus.VALID
-            inv_record.save(update_fields=["mapped_data", "status"])
+            # Store the amounts NRS will record (VAT at 7.5%, reconciled), not the sheet's raw figures
+            inv_record.net_amount   = mapped["net_amount"]
+            inv_record.vat_amount   = mapped["vat_amount"]
+            inv_record.gross_amount = mapped["gross_amount"]
+            inv_record.save(update_fields=["mapped_data", "status", "net_amount", "vat_amount", "gross_amount"])
 
             if self.dry_run:
                 logger.info(
@@ -170,7 +175,8 @@ class ExcelPipeline:
             inv_record.app_provider = self.provider.name
             inv_record.save(update_fields=["status", "submission_attempts", "app_provider"])
 
-            submission = self.provider.submit(mapped)
+            submission = transmit(self.provider, mapped, client=self.company,
+                                  source="EXCEL", source_ref=inv_record.id)
 
             if submission.success and submission.irn:
                 inv_record.status     = ExcelRowStatus.CLEARED

@@ -86,6 +86,9 @@ class SubmissionResult:
     error_code: str = ""
     status_code: Optional[int] = None
     duration_ms: Optional[int] = None
+    # Set by apps.compliance.gateway.transmit()
+    warnings: list = field(default_factory=list)
+    audit_id: str = ""
 
     def as_pipeline_result(self) -> Dict[str, Any]:
         result = {
@@ -94,6 +97,8 @@ class SubmissionResult:
             "duration_ms": self.duration_ms,
             "payload":     self.payload,
             "provider":    self.provider,
+            "warnings":    list(self.warnings),
+            "audit_id":    self.audit_id,
             # Pipelines read error["code"] / error["message"] into Invoice.error_code / error_message
             "error":       None if self.success else {
                 "code":    self.error_code or (f"HTTP_{self.status_code}" if self.status_code else "APP_ERROR"),
@@ -173,6 +178,22 @@ class AccessPointProvider(abc.ABC):
 
     def health_check(self) -> Dict[str, Any]:
         return {"success": False, "provider": self.name, "detail": "not implemented"}
+
+    # ── Sandbox testing hooks (manage.py <provider>_sandbox) ───
+
+    def ensure_sandbox(self) -> None:
+        """Raise ProviderConfigError unless a test submission would land in a sandbox."""
+        from django.conf import settings
+        if getattr(settings, "USE_FIRS_PRODUCTION", False):
+            raise ProviderConfigError("FIRS_USE_PRODUCTION=True. Test submissions only go to a sandbox.")
+
+    def offline_problems(self, payload: Dict[str, Any], mapped: Dict[str, Any]) -> list:
+        """Why this APP would reject the payload, found without a network call."""
+        return []
+
+    def payload_total(self, payload: Dict[str, Any]):
+        """The payable amount the APP will record for this payload (Decimal), or None if unknown."""
+        return None
 
     # ── HTTP plumbing ─────────────────────────────────────────
 

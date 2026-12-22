@@ -150,6 +150,8 @@ def submit_single_invoice(self, invoice_id: str):
             pipeline = Sage300Pipeline(invoice.client)
         else:
             pipeline = InvoicePipeline(invoice.client)
+        from utils.tasks import broker_up
+        pipeline.schedule_retries = broker_up()  # without Redis, queuing a retry would hang ~2 minutes
         raw = pipeline.odbc.get_invoice_by_id(invoice.sage_invoice_id)
 
         if not raw:
@@ -287,12 +289,14 @@ def write_irn_to_sage(self, invoice_id: str):
 
     try:
         writer = Sage200IRNWriter(invoice.client)
-        writer.write_irn(
+        written = writer.write_irn(
             sage_invoice_id=invoice.sage_invoice_id,
             sage_invoice_number=invoice.sage_invoice_number,
             irn=invoice.irn,
             csid=invoice.csid,
         )
+        if not written:
+            return {"status": "skipped", "reason": "no Sage 200 API credentials; IRN kept in Eagle"}
         Invoice.objects.filter(id=invoice.id).update(
             status=InvoiceStatus.WRITTEN_BACK,
             written_back_at=timezone.now(),
@@ -374,6 +378,9 @@ def sync_provider_statuses(limit: int = 200):
             if result.qr_code and not record.qr_code:
                 record.qr_code = result.qr_code
                 fields.append("qr_code")
+            if result.csid and not record.csid:
+                record.csid = result.csid
+                fields.append("csid")
             record.save(update_fields=fields)
             updated += 1
 

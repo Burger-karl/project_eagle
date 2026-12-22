@@ -9,6 +9,17 @@ from sentry_sdk.integrations.celery import CeleryIntegration
 
 DEBUG = False
 
+from django.core.exceptions import ImproperlyConfigured  # noqa: E402
+
+# Refuse to run production with development secrets (NITDA guideline s.11).
+if not os.getenv("SECRET_KEY") or SECRET_KEY.startswith("insecure-"):
+    raise ImproperlyConfigured("Set SECRET_KEY in the environment for production.")
+if not FIELD_ENCRYPTION_KEYS:
+    raise ImproperlyConfigured(
+        "Set FIELD_ENCRYPTION_KEYS for production: stored credentials are encrypted with it. "
+        "Make one with: python -c \"from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())\""
+    )
+
 # Security
 SECURE_SSL_REDIRECT          = True
 SECURE_HSTS_SECONDS          = 31536000

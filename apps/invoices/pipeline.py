@@ -24,10 +24,11 @@ from typing import Dict, List, Optional
 from django.utils import timezone as dj_timezone
 
 from apps.core.models import ClientCompany
-from apps.sage200.odbc_client import Sage200ODBCClient, Sage200ConnectionError
+from apps.sage200.odbc_client import Sage200ODBCClient, Sage200ConnectionError, is_not_an_invoice
 from apps.sage200.field_mapper import Sage200FieldMapper, MappingError
 from apps.sage200.irn_writer import Sage200IRNWriter
 from apps.firs.providers import get_provider
+from apps.compliance.gateway import transmit
 from apps.invoices.models import (
     Invoice, InvoiceLine, InvoiceStatus, InvoiceType,
     DocumentType, SubmissionLog
@@ -142,6 +143,13 @@ class InvoicePipeline:
         sage_id     = str(raw.get("invoice_id", ""))
         invoice_num = raw.get("invoice_number", "?")
 
+        # ── Check: not a tax invoice (customer receipt / refund)? ──
+        if is_not_an_invoice(raw):
+            if existing is not None:
+                self._cancel_not_invoice(existing, raw)
+            logger.info(f"[Pipeline] {invoice_num} is Sage code {raw.get('tr_type_code')}, not an invoice — not sent")
+            return "skipped"
+
         # ── Check: Already processed? ─────────────────────────
         if existing is None and Invoice.objects.filter(
             client=self.company,
@@ -166,10 +174,13 @@ class InvoicePipeline:
                     )
                     # Don't block — log warning and continue as B2C
                     mapped["buyer_tin"] = ""
+                    mapped["invoice_type"] = InvoiceType.B2C
 
             # ── Step C: Save invoice record to our DB ─────────
             if invoice is None:
                 invoice = self._save_invoice(mapped, sage_id, raw)
+            else:
+                self._refresh_invoice(invoice, mapped)
 
             invoice.status = InvoiceStatus.SUBMITTING
             invoice.submission_attempts += 1
@@ -179,8 +190,9 @@ class InvoicePipeline:
                 "status", "submission_attempts", "last_attempt_at", "app_provider"
             ])
 
-            # ── Step D+E: Build provider payload and submit via the APP ──
-            result  = self.provider.submit(mapped).as_pipeline_result()
+            # ── Step D+E: SI checks, then build the payload and submit via the APP ──
+            result  = transmit(self.provider, mapped, client=self.company,
+                               source="SAGE200", source_ref=invoice.id).as_pipeline_result()
             payload = result.get("payload") or {}
 
             # Save exact payload sent, for audit trail
@@ -260,12 +272,14 @@ class InvoicePipeline:
 
         # Write IRN back to Sage 200
         try:
-            self.irn_writer.write_irn(
+            written = self.irn_writer.write_irn(
                 sage_invoice_id=invoice.sage_invoice_id,
                 sage_invoice_number=invoice.sage_invoice_number,
                 irn=irn,
                 csid=csid,
             )
+            if not written:  # no Sage API credentials: the IRN is in Eagle only
+                return "cleared"
             invoice.status = InvoiceStatus.WRITTEN_BACK
             invoice.written_back_at = dj_timezone.now()
             invoice.save(update_fields=["status", "written_back_at"])
@@ -352,7 +366,14 @@ class InvoicePipeline:
             status=InvoiceStatus.PENDING,
         )
 
-        # Save line items
+        self._save_lines(invoice, mapped)
+
+        logger.debug(
+            f"[Pipeline] Saved invoice {invoice.sage_invoice_number} to middleware DB"
+        )
+        return invoice
+
+    def _save_lines(self, invoice: Invoice, mapped: Dict) -> None:
         for line_data in mapped.get("lines", []):
             InvoiceLine.objects.create(
                 invoice=invoice,
@@ -367,10 +388,27 @@ class InvoicePipeline:
                 tax_category=line_data.get("tax_category", "S"),
             )
 
-        logger.debug(
-            f"[Pipeline] Saved invoice {invoice.sage_invoice_number} to middleware DB"
+    def _refresh_invoice(self, invoice: Invoice, mapped: Dict) -> None:
+        """A re-submitted invoice is re-mapped; store what will now be sent, not the old figures."""
+        invoice.invoice_type  = mapped.get("invoice_type", invoice.invoice_type)
+        invoice.document_type = mapped.get("document_type", invoice.document_type)
+        invoice.buyer_tin     = mapped.get("buyer_tin", "")
+        invoice.net_amount    = mapped["net_amount"]
+        invoice.vat_amount    = mapped["vat_amount"]
+        invoice.gross_amount  = mapped["gross_amount"]
+        invoice.save(update_fields=["invoice_type", "document_type", "buyer_tin",
+                                    "net_amount", "vat_amount", "gross_amount"])
+        invoice.lines.all().delete()
+        self._save_lines(invoice, mapped)
+
+    def _cancel_not_invoice(self, invoice: Invoice, raw: Dict) -> None:
+        Invoice.objects.filter(id=invoice.id).update(
+            status=InvoiceStatus.CANCELLED,
+            error_code="NOT_AN_INVOICE",
+            error_message=(f"Sage code {raw.get('tr_type_code')} is a customer receipt/refund, "
+                           "not a tax invoice. Not sent to FIRS."),
+            next_retry_at=None,
         )
-        return invoice
 
     def _mark_failed(self, invoice: Invoice, error_code: str, error_message: str):
         """Mark invoice as failed and schedule next retry time."""

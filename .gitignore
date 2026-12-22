@@ -23,7 +23,6 @@ lib64/
 venv/
 ENV/
 env/
-.env.example
 
 # Django
 *.log
@@ -56,3 +55,6 @@ htmlcov/
 # Celery Beat runtime state
 celerybeat-schedule*
 celerybeat.pid
+
+# Claude Code (shared settings and CLAUDE.md are committed; personal overrides are not)
+.claude/settings.local.json

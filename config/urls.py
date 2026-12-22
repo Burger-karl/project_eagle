@@ -13,6 +13,7 @@ urlpatterns = [
     # ── API Endpoints ─────────────────────────────────────────
     path("api/invoices/",  include("apps.invoices.urls")),
     path("api/reporting/", include("apps.reporting.urls")),
+    path("api/compliance/", include("apps.compliance.urls")),
     path("api/excel/",    include("apps.excel_intake.urls")),
     path("dashboard/", include("apps.dashboard.urls")),
 

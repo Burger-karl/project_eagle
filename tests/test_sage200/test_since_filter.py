@@ -42,10 +42,11 @@ def sage():
     db.executescript(
         """
         CREATE TABLE Client (DCLink INT, Account TEXT, Name TEXT, Physical1 TEXT, Physical2 TEXT,
-            Physical3 TEXT, Physical4 TEXT, Physical5 TEXT, PhysicalPC TEXT, Email TEXT);
+            Physical3 TEXT, Physical4 TEXT, Physical5 TEXT, PhysicalPC TEXT, Email TEXT, Telephone TEXT);
         CREATE TABLE PostAR (AutoIdx INT, TxDate TEXT, DTStamp TEXT, Id TEXT, TrCodeID INT,
             Reference TEXT, cReference2 TEXT, AccountLink INT, Debit REAL, Credit REAL,
             Tax_Amount REAL, fExchangeRate REAL, iCurrencyID INT, InvNumKey INT);
+        CREATE TABLE InvNum (AutoIndex INT, InvDisc REAL, InvTotExcl REAL);
         INSERT INTO Client (DCLink, Account, Name) VALUES (1, 'CUS001', 'Acme Customer');
         """
     )
@@ -56,6 +57,8 @@ def sage():
         (4, "2026-08-20", "CrN", 0.0, 400.0),     # old credit note
         (5, "2026-09-10", "CrN", 0.0, 500.0),     # new credit note
         (6, "2026-09-12", "Zero", 0.0, 0.0),      # neither debit nor credit: never wanted
+        (7, "2026-09-13", "CBAR", 0.0, 900.0),    # customer receipt: not a tax invoice
+        (8, "2026-09-14", "CBAR", 50.0, 0.0),     # refund paid out: not a tax invoice either
     ]
     for i, day, code, dr, cr in rows:
         db.execute(
@@ -87,6 +90,17 @@ def test_without_since_every_debit_and_credit_row_is_returned(sage):
 def test_since_filters_invoices_as_well_as_credit_notes(sage):
     rows = sage.get_new_invoices(since=datetime(2026, 9, 1))
     assert ids(rows) == [3, 5]          # the old invoices 1 and 2 must NOT come back
+
+
+def test_customer_receipts_are_never_read_as_invoices(sage):
+    rows = sage.get_new_invoices(since=datetime(2026, 9, 1))
+    assert 7 not in ids(rows) and 8 not in ids(rows)
+    assert sage.count_invoices() == 5
+
+
+def test_receipt_codes_come_from_settings(sage, settings):
+    settings.SAGE200_EXCLUDED_TR_TYPES = ["CBAR", "CrN"]
+    assert ids(sage.get_new_invoices()) == [1, 2, 3]
 
 
 def test_since_in_the_future_returns_nothing(sage):

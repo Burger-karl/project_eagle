@@ -32,10 +32,11 @@ def db():
     db.executescript(
         """
         CREATE TABLE Client (DCLink INT, Account TEXT, Name TEXT, Physical1 TEXT, Physical2 TEXT,
-            Physical3 TEXT, Physical4 TEXT, Physical5 TEXT, PhysicalPC TEXT, Email TEXT);
+            Physical3 TEXT, Physical4 TEXT, Physical5 TEXT, PhysicalPC TEXT, Email TEXT, Telephone TEXT);
         CREATE TABLE PostAR (AutoIdx INT, TxDate TEXT, DTStamp TEXT, Id TEXT, TrCodeID INT,
             Reference TEXT, cReference2 TEXT, AccountLink INT, Debit REAL, Credit REAL,
             Tax_Amount REAL, fExchangeRate REAL, iCurrencyID INT, InvNumKey INT);
+        CREATE TABLE InvNum (AutoIndex INT, InvDisc REAL, InvTotExcl REAL);
         INSERT INTO Client (DCLink, Account, Name) VALUES (1, 'CUS001', 'Acme Customer');
         """
     )

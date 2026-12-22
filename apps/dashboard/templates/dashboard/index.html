@@ -41,6 +41,7 @@
 
     <div class="ml-auto flex items-center gap-4 px-2 text-[13px] text-side-mute lg:ml-0 lg:mt-auto lg:flex-col lg:items-start lg:gap-2">
       <span>Signed in as <b class="font-semibold text-side-ink">{{ request.user.get_username }}</b></span>
+      <span title="NITDA System Integrator licence">{{ si_name }} &middot; SI licence {% if si_licence %}<b class="font-semibold text-side-ink">{{ si_licence }}</b>{% else %}not yet issued{% endif %}</span>
       <button type="button" id="theme-toggle" class="text-side-ink underline underline-offset-[3px] focus-visible:outline-white">Switch theme</button>
       <form method="post" action="{% url 'admin:logout' %}">
         {% csrf_token %}

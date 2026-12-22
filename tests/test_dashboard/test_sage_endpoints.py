@@ -104,12 +104,19 @@ def test_pull_validates_the_count_before_queueing(client, staff, company):
     delay.assert_not_called()
 
 
-def test_pull_explains_what_to_do_when_redis_is_down(client, staff, company):
+def test_pull_runs_now_when_redis_is_down(client, staff, company, broker_is_up):
+    """Without Redis the pull used to hang ~2 minutes and fail; now it runs in the request."""
+    from unittest.mock import MagicMock
+    broker_is_up.return_value = False
     client.force_login(staff)
-    with patch("apps.dashboard.tasks.pull_sage200_batch.delay", side_effect=ConnectionError("redis down")):
+    done = MagicMock(result={"pulled": 12, "cleared": 10, "failed": 2})
+    done.failed.return_value = False
+    with patch("apps.dashboard.tasks.pull_sage200_batch.apply", return_value=done) as apply, \
+         patch("apps.dashboard.tasks.pull_sage200_batch.delay") as delay:
         r = post(client, "dashboard:sage-pull", client=str(company.id), count=12)
-    assert r.status_code == 503
-    assert "Redis" in r.json()["error"] and "pull_sage200" in r.json()["error"] and "--limit 12" in r.json()["error"]
+    assert r.status_code == 200 and "Redis is off" in r.json()["message"] and "10 cleared" in r.json()["message"]
+    apply.assert_called_once_with(args=(str(company.id), 12))
+    delay.assert_not_called()
 
 
 # ── clients endpoint carries pull progress ───────────────────

@@ -66,16 +66,7 @@ def quiet_sage_logs():
         log.setLevel(previous)
 
 
-def broker_reachable(url=None, timeout=2.0) -> bool:
-    """Can Celery's broker (Redis) be reached? Checked before a pull so a missing Redis
-    does not stall every failed invoice for ~20 seconds."""
-    try:
-        from config.celery import app
-        with app.connection_for_write(url) as conn:
-            conn.ensure_connection(max_retries=1, timeout=timeout)
-        return True
-    except Exception:
-        return False
+from utils.tasks import broker_reachable  # noqa: E402  (checked before a pull so a missing Redis does not stall it)
 
 
 def installed_sql_drivers():
