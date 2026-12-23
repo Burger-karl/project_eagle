@@ -1,0 +1,58 @@
+# Render Blueprint: Project Eagle demo on the free plan (web service + Postgres).
+# Deploy: Render dashboard > New > Blueprint > pick this repository.
+# Values marked `sync: false` are asked for at creation. See docs/DEPLOY_RENDER.md.
+#
+# Not included on purpose: Celery worker/beat and Redis (background workers are
+# not free). Without them, dashboard uploads and retries run inline.
+
+databases:
+  - name: eagle-db
+    plan: free
+    region: frankfurt
+    databaseName: project_eagle
+    user: eagle
+
+services:
+  - type: web
+    name: project-eagle
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz/
+    envVars:
+      - key: DJANGO_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: eagle-db
+          property: connectionString
+      - key: SECRET_KEY
+        generateValue: true
+      - key: FIELD_ENCRYPTION_KEYS      # a Fernet key; keep a copy outside Render
+        sync: false
+      - key: DJANGO_SUPERUSER_USERNAME
+        sync: false
+      - key: DJANGO_SUPERUSER_EMAIL
+        sync: false
+      - key: DJANGO_SUPERUSER_PASSWORD
+        sync: false
+      - key: EAGLE_SEED_DEMO            # 1 = sample invoices on the dashboard
+        value: "1"
+      - key: SI_NAME
+        value: Project Eagle (demo)
+      - key: SI_LICENCE_NUMBER
+        sync: false
+      # DigiTax SANDBOX only (keys start NGA_TEST). SANDBOX_ONLY refuses any live key.
+      - key: SANDBOX_ONLY
+        value: "True"
+      - key: APP_PROVIDER
+        value: digitax
+      - key: DIGITAX_API_KEY
+        sync: false
+      - key: DIGITAX_ITEM_ID
+        sync: false
+      - key: FIRS_DIGITAX_PARTY_ID
+        sync: false
+      - key: DIGITAX_PARTY_FALLBACK_EMAIL
+        sync: false

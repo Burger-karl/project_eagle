@@ -59,3 +59,9 @@ NITDA's e-invoicing guideline (s.10-16, Appendix 1) defines what an SI must do; 
 - Credentials on `ClientCompany`, `EmailIngestConfig` and `SigningKey` use `apps.core.fields.EncryptedTextField`. Do not filter on them. Production needs `FIELD_ENCRYPTION_KEYS`.
 - Eagle does not make the NRS cryptographic stamp (IRN signing, CSID, QR): the APP does. Eagle checks it came back (`checks.stamp_warnings`, watchdog `MISSING_NRS_STAMP`).
 - Commands: `si_keys list|rotate|revoke|public`, `verify_audit`, `compliance_report --out f.csv`, `compliance_check`, `encrypt_credentials`. API: `/api/compliance/status|report|keys/`.
+
+## Deploying (Docker, Render)
+
+- One image (`Dockerfile`, Debian bookworm) runs the web app via `deploy/start.sh` (migrate, optional superuser/demo seed from env, gunicorn). `--build-arg MSODBC=1` adds the SQL Server driver; without it only unixODBC is installed so `pyodbc` imports.
+- `render.yaml` is the free-plan demo (web + Postgres, no Celery). `DATABASE_URL` overrides `DB_*`; production adds `RENDER_EXTERNAL_HOSTNAME` to `ALLOWED_HOSTS`, trusts `X-Forwarded-Proto`, serves static files with WhiteNoise. `/healthz/` needs no login or DB.
+- `SANDBOX_ONLY=True` makes `gateway.transmit()` call `provider.ensure_sandbox()` and refuse otherwise. Keep it on for demos. See `docs/DEPLOY_RENDER.md`.

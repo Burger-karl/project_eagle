@@ -1,6 +1,8 @@
 """Project Eagle URL Configuration."""
 from django.contrib import admin
+from django.http import HttpResponse
 from django.urls import path, include
+from django.views.generic import RedirectView
 from drf_spectacular.views import (
     SpectacularAPIView,
     SpectacularSwaggerView,
@@ -8,6 +10,9 @@ from drf_spectacular.views import (
 )
 
 urlpatterns = [
+    path("", RedirectView.as_view(url="/dashboard/", permanent=False)),
+    # Liveness probe for the hosting platform: no login, no database
+    path("healthz/", lambda request: HttpResponse("ok", content_type="text/plain"), name="healthz"),
     path("admin/",    admin.site.urls),
 
     # ── API Endpoints ─────────────────────────────────────────

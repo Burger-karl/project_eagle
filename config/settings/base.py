@@ -142,6 +142,11 @@ else:
         },
     }
 
+# Hosting platforms (Render, Heroku, ...) hand over one DATABASE_URL instead of DB_*.
+if os.getenv("DATABASE_URL"):
+    import environ
+    DATABASES["default"] = {**environ.Env.db_url_config(os.environ["DATABASE_URL"]), "CONN_MAX_AGE": 60}
+
 
 # ── Auth ──────────────────────────────────────────────────────
 AUTH_PASSWORD_VALIDATORS = [
@@ -423,6 +428,8 @@ SI_LICENCE_NUMBER  = env_value("SI_LICENCE_NUMBER")          # blank until NITDA
 # newest first. Production refuses to start without one.
 FIELD_ENCRYPTION_KEYS = env_value("FIELD_ENCRYPTION_KEYS")
 # ECDSA P-256 signing keys (apps.compliance.signing) are rotated after this many days.
+# Demo deployments: refuse to send unless the APP is in sandbox (provider.ensure_sandbox()).
+SANDBOX_ONLY = os.getenv("SANDBOX_ONLY", "False") == "True"
 SI_KEY_MAX_AGE_DAYS = int(os.getenv("SI_KEY_MAX_AGE_DAYS", "365"))
 # Watchdog thresholds (apps.compliance.watchdog)
 SI_STUCK_MINUTES        = int(os.getenv("SI_STUCK_MINUTES", "30"))

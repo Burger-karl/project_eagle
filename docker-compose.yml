@@ -4,7 +4,10 @@ services:
 
   # ── Django Middleware API ────────────────────────────────────
   web:
-    build: .
+    build:
+      context: .
+      args:
+        MSODBC: "1"   # SQL Server driver, to reach a Sage database
     command: python manage.py runserver 0.0.0.0:8000
     volumes:
       - .:/app
@@ -19,7 +22,10 @@ services:
 
   # ── Celery Worker (invoice processing) ─────────────────────
   celery_worker:
-    build: .
+    build:
+      context: .
+      args:
+        MSODBC: "1"   # SQL Server driver, to reach a Sage database
     command: celery -A config worker --loglevel=info --concurrency=4
     volumes:
       - .:/app
@@ -32,7 +38,10 @@ services:
 
   # ── Celery Beat (scheduled tasks — poll every 5 min) ────────
   celery_beat:
-    build: .
+    build:
+      context: .
+      args:
+        MSODBC: "1"   # SQL Server driver, to reach a Sage database
     command: celery -A config beat --loglevel=info --scheduler django_celery_beat.schedulers:DatabaseScheduler
     volumes:
       - .:/app

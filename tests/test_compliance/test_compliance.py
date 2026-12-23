@@ -381,3 +381,28 @@ def test_dashboard_shows_si_licence():
     client.force_login(User.objects.create_user("staff", password="p", is_staff=True))
     body = client.get("/dashboard/").content.decode()
     assert "NITDA/SI/0042" in body and "Eagle SI" in body
+
+
+@override_settings(SANDBOX_ONLY=True)
+def test_sandbox_only_blocks_a_live_app():
+    from apps.compliance.gateway import transmit
+    from apps.firs.providers.base import ProviderConfigError
+
+    class LiveProvider(FakeProvider):
+        def ensure_sandbox(self):
+            raise ProviderConfigError("not a sandbox key")
+
+    live, sandbox = LiveProvider(), FakeProvider()
+    sandbox.ensure_sandbox = lambda: None
+    company = make_company()
+    blocked = transmit(live, make_mapped(), client=company, source="EXCEL")
+    assert not blocked.success and blocked.error_code == "COMPLIANCE_CHECK" and "SANDBOX_ONLY" in blocked.error
+    assert live.calls == []
+    assert transmit(sandbox, make_mapped(), client=company, source="EXCEL").success
+
+
+def test_healthz_and_root_redirect():
+    from django.test import Client
+    client = Client()
+    assert client.get("/healthz/").content == b"ok"
+    assert client.get("/").headers["Location"] == "/dashboard/"
