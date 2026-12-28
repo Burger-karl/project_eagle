@@ -1,0 +1,24 @@
+{% load static %}{
+  "id": "/dashboard/",
+  "name": "Eagle: NRS e-invoicing",
+  "short_name": "Eagle",
+  "description": "Send Sage 200, Sage 300 and Excel invoices to NRS, with System Integrator checks and a signed audit trail.",
+  "start_url": "/dashboard/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone"],
+  "orientation": "any",
+  "background_color": "#0a101e",
+  "theme_color": "#0a101e",
+  "categories": ["business", "finance", "productivity"],
+  "icons": [
+    {"src": "{% static 'dashboard/icons/icon-192.png' %}", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "{% static 'dashboard/icons/icon-512.png' %}", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "{% static 'dashboard/icons/icon-maskable-512.png' %}", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
+    {"src": "{% static 'dashboard/icons/icon.svg' %}", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}
+  ],
+  "shortcuts": [
+    {"name": "Upload invoices", "short_name": "Upload", "url": "/dashboard/#/intake", "icons": [{"src": "{% static 'dashboard/icons/icon-192.png' %}", "sizes": "192x192"}]},
+    {"name": "SI compliance", "short_name": "Compliance", "url": "/dashboard/#/compliance", "icons": [{"src": "{% static 'dashboard/icons/icon-192.png' %}", "sizes": "192x192"}]}
+  ]
+}

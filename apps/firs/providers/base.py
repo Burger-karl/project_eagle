@@ -200,8 +200,12 @@ class AccessPointProvider(abc.ABC):
     def auth_headers(self) -> Dict[str, str]:
         return {}
 
-    def _request(self, method: str, endpoint: str, **kwargs) -> Dict[str, Any]:
+    def _request(self, method: str, endpoint: str, attempts: int = None, timeout=None,
+                 **kwargs) -> Dict[str, Any]:
+        """`attempts` / `timeout` override the adapter's defaults, e.g. a quick health ping."""
         url = f"{self.base_url}/{endpoint.lstrip('/')}"
+        max_retries = attempts or self.max_retries
+        timeout = timeout or self.timeout
         headers = {
             "Content-Type": "application/json",
             "Accept":       "application/json",
@@ -209,11 +213,11 @@ class AccessPointProvider(abc.ABC):
             **kwargs.pop("headers", {}),
         }
 
-        for attempt in range(1, self.max_retries + 1):
+        for attempt in range(1, max_retries + 1):
             start = time.monotonic()
             try:
                 logger.info("[%s] %s %s (attempt %d)", self.name, method, endpoint, attempt)
-                resp = requests.request(method, url, headers=headers, timeout=self.timeout, **kwargs)
+                resp = requests.request(method, url, headers=headers, timeout=timeout, **kwargs)
                 duration_ms = int((time.monotonic() - start) * 1000)
 
                 try:
@@ -226,7 +230,7 @@ class AccessPointProvider(abc.ABC):
                             "data": data, "duration_ms": duration_ms}
 
                 # 429 = rate limited: back off and retry
-                if resp.status_code == 429 and attempt < self.max_retries:
+                if resp.status_code == 429 and attempt < max_retries:
                     wait = int(resp.headers.get("Retry-After", self.retry_backoff[attempt - 1]))
                     logger.warning("[%s] Rate limited, retrying in %ss", self.name, wait)
                     time.sleep(wait)
@@ -238,7 +242,7 @@ class AccessPointProvider(abc.ABC):
                             "error": self._extract_error(data), "data": data,
                             "duration_ms": duration_ms}
 
-                if attempt < self.max_retries:
+                if attempt < max_retries:
                     time.sleep(self.retry_backoff[attempt - 1])
                     continue
                 return {"success": False, "status_code": resp.status_code,
@@ -246,7 +250,7 @@ class AccessPointProvider(abc.ABC):
                         "data": data, "duration_ms": duration_ms}
 
             except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as exc:
-                if attempt < self.max_retries:
+                if attempt < max_retries:
                     time.sleep(self.retry_backoff[attempt - 1])
                     continue
                 return {"success": False, "status_code": None, "error": f"{type(exc).__name__}: {exc}"}

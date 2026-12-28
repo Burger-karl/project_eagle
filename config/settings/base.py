@@ -430,6 +430,9 @@ FIELD_ENCRYPTION_KEYS = env_value("FIELD_ENCRYPTION_KEYS")
 # ECDSA P-256 signing keys (apps.compliance.signing) are rotated after this many days.
 # Demo deployments: refuse to send unless the APP is in sandbox (provider.ensure_sandbox()).
 SANDBOX_ONLY = os.getenv("SANDBOX_ONLY", "False") == "True"
+# Hosted demo (e.g. Render free plan): no Sage connection and no Redis/Celery by design.
+# The dashboard hides Sage pulls and System health reports both as "not used".
+DEMO_MODE = os.getenv("DEMO_MODE", "False") == "True"
 SI_KEY_MAX_AGE_DAYS = int(os.getenv("SI_KEY_MAX_AGE_DAYS", "365"))
 # Watchdog thresholds (apps.compliance.watchdog)
 SI_STUCK_MINUTES        = int(os.getenv("SI_STUCK_MINUTES", "30"))

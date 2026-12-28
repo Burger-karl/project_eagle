@@ -67,7 +67,11 @@ class HealthCheckView(APIView):
         company = None
         try:
             company = ClientCompany.objects.filter(is_active=True).first()
-            if company:
+            if getattr(settings, "DEMO_MODE", False):
+                health["sage200_odbc"] = "not_used"  # hosted demo: no route to any Sage server
+            elif company and not company.mssql_server:
+                health["sage200_odbc"] = "not_used"  # Excel-only client
+            elif company:
                 odbc = Sage200ODBCClient(company)
                 health["sage200_odbc"] = "ok" if odbc.test_connection() else "failed"
                 health["sage200_db"]   = company.mssql_database
@@ -86,14 +90,18 @@ class HealthCheckView(APIView):
             health["firs_api"] = f"error: {str(e)[:100]}"
 
         # Test Redis
-        try:
-            import redis
-            redis.Redis.from_url(settings.CELERY_BROKER_URL, socket_connect_timeout=2).ping()
-            health["redis"] = "ok"
-        except Exception:
-            health["redis"] = "unavailable"
+        if getattr(settings, "DEMO_MODE", False):
+            health["redis"] = "not_used"  # hosted demo: work runs inside the web request
+        else:
+            try:
+                import redis
+                redis.Redis.from_url(settings.CELERY_BROKER_URL, socket_connect_timeout=2).ping()
+                health["redis"] = "ok"
+            except Exception:
+                health["redis"] = "unavailable"
 
-        overall = all(v == "ok" for k, v in health.items() if k not in ("environment", "firs_url", "sage200_db", "app_provider"))
+        overall = all(v in ("ok", "not_used") for k, v in health.items()
+                      if k not in ("environment", "firs_url", "sage200_db", "app_provider"))
         status_code = 200 if overall else 503
 
         return Response(health, status=status_code)

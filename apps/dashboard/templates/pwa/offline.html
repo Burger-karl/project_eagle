@@ -1,0 +1,16 @@
+{% extends "dashboard/base.html" %}
+{% load static %}
+{% block title %}Eagle: offline{% endblock %}
+{% block body %}
+<main class="grid min-h-screen place-items-center px-4">
+  <div class="panel max-w-md p-8 text-center">
+    <img src="{% static 'dashboard/icons/icon.svg' %}" alt="" class="mx-auto h-16 w-16">
+    <h1 class="mt-5 font-display text-2xl font-bold tracking-tight">You are offline</h1>
+    <p class="mt-2 text-mute">This device cannot reach Eagle right now. Eagle keeps running on its server; reconnect to see live invoices and send new ones.</p>
+    <button type="button" class="btn mt-6" id="retry">Try again</button>
+  </div>
+</main>
+{% endblock %}
+{% block scripts %}
+<script src="{% static 'dashboard/js/pwa.js' %}" defer></script>
+{% endblock %}
