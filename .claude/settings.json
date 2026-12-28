@@ -1,0 +1,19 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(.venv/Scripts/python.exe -m pytest:*)",
+      "Bash(.venv/Scripts/python.exe manage.py check:*)",
+      "Bash(.venv/Scripts/python.exe manage.py preview_excel:*)",
+      "Bash(.venv/Scripts/python.exe manage.py preview_sage200:*)",
+      "Bash(.venv/Scripts/python.exe manage.py digitax_sandbox check:*)",
+      "Bash(.venv/Scripts/python.exe manage.py showmigrations:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)"
+    ],
+    "deny": [
+      "Read(./.env)",
+      "Read(./db.sqlite3)"
+    ]
+  }
+}

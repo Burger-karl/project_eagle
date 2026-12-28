@@ -243,11 +243,11 @@ class ExcelUploadView(APIView):
             uploaded_by_user=str(request.user),
         )
 
-        # Queue async processing
-        process_excel_upload.delay(
-            str(upload.id),
-            file_bytes.hex(),
-        )
+        # Queue async processing; without Redis, process it now instead of hanging
+        from utils.tasks import run_or_queue
+        run = run_or_queue(process_excel_upload, str(upload.id), file_bytes.hex())
+        if not run["queued"]:
+            upload.refresh_from_db()
 
         logger.info(
             f"[WebUpload] File received: {uploaded_file.name} "
@@ -261,8 +261,10 @@ class ExcelUploadView(APIView):
                 "filename":   upload.original_filename,
                 "size_bytes": upload.file_size_bytes,
                 "message":    (
-                    "File received and queued for processing. "
-                    "Poll the status URL for updates."
+                    "File received and queued for processing. Poll the status URL for updates."
+                    if run["queued"] else
+                    f"File processed now (Redis is off): {upload.status}."
+                    + (f" {run['error']}" if run["error"] else "")
                 ),
                 "poll_url":   f"/api/excel/uploads/{upload.id}/status/",
             },

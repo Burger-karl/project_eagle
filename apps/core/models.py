@@ -6,6 +6,8 @@ Every model in Project Eagle inherits from TimeStampedModel.
 import uuid
 from django.db import models
 
+from apps.core.fields import EncryptedTextField
+
 
 class TimeStampedModel(models.Model):
     """Base model with created/updated timestamps on every record."""
@@ -36,11 +38,12 @@ class ClientCompany(TimeStampedModel):
     mssql_driver   = models.CharField(max_length=100, default="ODBC Driver 17 for SQL Server")
     mssql_trusted  = models.BooleanField(default=True, help_text="True = Windows Authentication")
     mssql_username = models.CharField(max_length=100, blank=True)
-    mssql_password = models.CharField(max_length=255, blank=True)  # Encrypted in production
+    mssql_password = EncryptedTextField(blank=True)
 
-    # FIRS credentials for this client
-    firs_api_key    = models.CharField(max_length=255, blank=True)
-    firs_secret_key = models.CharField(max_length=255, blank=True)
+    # FIRS / APP credentials for this client. Every secret below is encrypted at
+    # rest (apps.core.fields.EncryptedTextField).
+    firs_api_key    = EncryptedTextField(blank=True)
+    firs_secret_key = EncryptedTextField(blank=True)
 
     # Access Point Provider for THIS client. Blank = use settings.APP_PROVIDER.
     # With DigiTax: firs_api_key = DigiTax API key.
@@ -50,16 +53,27 @@ class ClientCompany(TimeStampedModel):
         help_text="APP for this client e.g. 'digitax' or 'interswitch'. Blank = global APP_PROVIDER.",
     )
 
+    # This business's identity on the NRS e-invoicing platform (einvoice portal).
+    # APPs that let the integrator build the IRN (Interswitch) need both.
+    nrs_business_id = models.CharField(
+        max_length=36, blank=True,
+        help_text="NRS business UUID. Blank = looked up from the TIN through the APP, or settings.",
+    )
+    nrs_service_id = models.CharField(
+        max_length=20, blank=True,
+        help_text="NRS Service ID, the middle part of every IRN (e.g. E3A89069 in INV001-E3A89069-20261110).",
+    )
+
     # Sage 200 API credentials (for IRN write-back)
     sage_client_id     = models.CharField(max_length=255, blank=True)
-    sage_client_secret = models.CharField(max_length=255, blank=True)
+    sage_client_secret = EncryptedTextField(blank=True)
     sage_site_id       = models.CharField(max_length=100, blank=True)
     sage_company_id    = models.CharField(max_length=100, blank=True)
     sage_api_base_url  = models.URLField(blank=True)
 
     # Token storage (refreshed automatically by Celery)
-    sage_access_token   = models.TextField(blank=True)
-    sage_refresh_token  = models.TextField(blank=True)
+    sage_access_token   = EncryptedTextField(blank=True)
+    sage_refresh_token  = EncryptedTextField(blank=True)
     sage_token_expires  = models.DateTimeField(null=True, blank=True)
 
     class Meta:
@@ -118,7 +132,7 @@ class ClientCompany(TimeStampedModel):
         help_text="True = Windows Authentication (recommended)"
     )
     sage300_mssql_username = models.CharField(max_length=100, blank=True)
-    sage300_mssql_password = models.CharField(max_length=255, blank=True)
+    sage300_mssql_password = EncryptedTextField(blank=True)
 
     # ── Sage 300 Web API (for IRN write-back) ─────────────────
     sage300_api_server    = models.CharField(
@@ -135,7 +149,7 @@ class ClientCompany(TimeStampedModel):
     sage300_api_username  = models.CharField(
         max_length=100, blank=True, default="ADMIN"
     )
-    sage300_api_password  = models.CharField(max_length=255, blank=True)
+    sage300_api_password  = EncryptedTextField(blank=True)
 
     @property
     def sage300_odbc_connection_string(self):

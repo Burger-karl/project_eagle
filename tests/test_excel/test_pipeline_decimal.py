@@ -33,6 +33,6 @@ def test_a_plain_standard_format_row_is_stored_and_sent():
 
     saved = ExcelInvoice.objects.get(upload=upload)
     assert saved.status == ExcelRowStatus.CLEARED and saved.irn == "IRN-1"
-    assert saved.mapped_data["gross_amount"] == "2150.0"            # stored as text, not lost
+    assert saved.mapped_data["gross_amount"] == "2150.00"           # stored as text, not lost
     sent = firs.report_b2c_invoice.call_args.args[0]
     assert sent["LegalMonetaryTotal"]["PayableAmount"]["value"] == 2150.0

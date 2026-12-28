@@ -1,4 +1,5 @@
 """Excel Intake Admin Panel."""
+from django import forms
 from django.contrib import admin
 from django.utils.html import format_html
 from apps.excel_intake.models import (
@@ -67,8 +68,26 @@ class FolderWatchConfigAdmin(admin.ModelAdmin):
     list_filter  = ["is_active", "client"]
 
 
+class EmailIngestConfigForm(forms.ModelForm):
+    """The app password is encrypted at rest and never shown again; blank keeps it."""
+    email_password = forms.CharField(required=False, widget=forms.PasswordInput(render_value=False))
+
+    class Meta:
+        model = EmailIngestConfig
+        fields = "__all__"
+
+    def clean_email_password(self):
+        value = self.cleaned_data.get("email_password")
+        if not value and self.instance.pk:
+            return self.instance.email_password
+        if not value:
+            raise forms.ValidationError("Enter the inbox app password.")
+        return value
+
+
 @admin.register(EmailIngestConfig)
 class EmailIngestConfigAdmin(admin.ModelAdmin):
+    form = EmailIngestConfigForm
     list_display = [
         "email_address", "client", "imap_host",
         "is_active", "last_checked_at"

@@ -12,6 +12,7 @@ Each invoice row inside the file creates one ExcelInvoice record.
 import uuid
 from django.db import models
 from apps.core.models import TimeStampedModel, ClientCompany
+from apps.core.fields import EncryptedTextField
 
 
 class IntakeMethod(models.TextChoices):
@@ -248,9 +249,8 @@ class EmailIngestConfig(TimeStampedModel):
     email_address   = models.EmailField(
         help_text="The inbox to monitor e.g. invoices@linkoptions.com"
     )
-    email_password  = models.CharField(
-        max_length=255,
-        help_text="App password (not account password)"
+    email_password  = EncryptedTextField(
+        help_text="App password (not account password). Encrypted at rest."
     )
     inbox_folder    = models.CharField(
         max_length=100, default="INBOX"

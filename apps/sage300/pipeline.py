@@ -15,6 +15,7 @@ from apps.sage300.odbc_client import Sage300ODBCClient, Sage300ConnectionError
 from apps.sage300.field_mapper import Sage300FieldMapper, MappingError
 from apps.sage300.irn_writer import Sage300IRNWriter
 from apps.firs.providers import get_provider
+from apps.compliance.gateway import transmit
 from apps.invoices.models import (
     Invoice, InvoiceLine, InvoiceStatus,
     InvoiceType, DocumentType, SubmissionLog
@@ -102,6 +103,7 @@ class Sage300Pipeline:
                         f"[Sage300 Pipeline] Invalid buyer TIN for {invoice_num}"
                     )
                     mapped["buyer_tin"] = ""
+                    mapped["invoice_type"] = InvoiceType.B2C
 
             # Save to middleware DB
             if invoice is None:
@@ -116,7 +118,8 @@ class Sage300Pipeline:
             ])
 
             # Build provider payload and submit via the APP
-            result  = self.provider.submit(mapped).as_pipeline_result()
+            result  = transmit(self.provider, mapped, client=self.company,
+                               source="SAGE300", source_ref=invoice.id).as_pipeline_result()
             payload = result.get("payload") or {}
             invoice.ubl_payload = payload
             invoice.save(update_fields=["ubl_payload"])
@@ -169,12 +172,14 @@ class Sage300Pipeline:
 
         # Write IRN back to Sage 300
         try:
-            self.irn_writer.write_irn(
+            written = self.irn_writer.write_irn(
                 invoice_number=invoice.sage_invoice_number,
                 batch_number=str(raw.get("batch_number", "")),
                 entry_number=str(raw.get("entry_number", "")),
                 irn=irn, csid=csid,
             )
+            if not written:  # no Sage 300 API credentials: the IRN is in Eagle only
+                return "cleared"
             Invoice.objects.filter(id=invoice.id).update(
                 status=InvoiceStatus.WRITTEN_BACK,
                 written_back_at=dj_timezone.now(),

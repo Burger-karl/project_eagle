@@ -13,7 +13,15 @@ Confirmed tables and columns:
 
 From sample data:
     TrCodeID = 38 confirmed as invoice type (Id='OInv', Debit > 0)
-    InvNumKey links PostAR to _btblInvoiceLines.iInvoiceID
+    InvNumKey links PostAR to _btblInvoiceLines.iInvoiceID and InvNum.AutoIndex
+
+Not tax invoices, so never read as invoices: cash book rows (PostAR.Id 'CBAR',
+TrCode CASH "Cash Payments"), i.e. customer receipts and refunds. The list is
+settings.SAGE200_EXCLUDED_TR_TYPES.
+
+InvNum (the source document) carries InvTotExcl and InvDisc (invoice-level
+discount %). Sales-order lines can be on the document without being invoiced
+(fQtyLastProcess = 0); only the processed quantities belong to the invoice.
 """
 
 import pyodbc
@@ -21,6 +29,8 @@ import logging
 from datetime import datetime
 from contextlib import contextmanager
 from typing import List, Dict, Optional
+
+from django.conf import settings
 
 logger = logging.getLogger("apps.sage200")
 
@@ -30,6 +40,36 @@ class Sage200ODBCClient:
     def __init__(self, company):
         self.company   = company
         self._conn_str = company.odbc_connection_string
+
+    @staticmethod
+    def excluded_tr_types() -> List[str]:
+        """PostAR.Id codes that are not tax invoices (customer receipts, ...)."""
+        return [c.strip() for c in getattr(settings, "SAGE200_EXCLUDED_TR_TYPES", ["CBAR"]) if c.strip()]
+
+    @classmethod
+    def is_excluded(cls, raw: Dict) -> bool:
+        code = str(raw.get("tr_type_code") or "").strip().upper()
+        return code in {c.upper() for c in cls.excluded_tr_types()}
+
+    def _exclusion_sql(self, params: list) -> str:
+        codes = self.excluded_tr_types()
+        if not codes:
+            return ""
+        params.extend(codes)
+        return f" AND ar.Id NOT IN ({', '.join('?' for _ in codes)})"
+
+    @staticmethod
+    def _finish_header(inv: Dict) -> Dict:
+        debit  = float(inv.get("debit_amount")  or 0)
+        credit = float(inv.get("credit_amount") or 0)
+        vat    = float(inv.get("vat_amount")    or 0)
+        inv["gross_amount"]     = debit if debit > 0 else credit
+        inv["vat_amount"]       = abs(vat)
+        inv["net_amount"]       = round(inv["gross_amount"] - inv["vat_amount"], 2)
+        inv["transaction_type"] = 1 if debit > 0 else 2
+        inv["currency_code"]    = "NGN"
+        inv["invoice_discount_percent"] = float(inv.get("invoice_discount_percent") or 0)
+        return inv
 
     # ── CONNECTION ────────────────────────────────────────────
 
@@ -117,11 +157,11 @@ class Sage200ODBCClient:
         TrCodeID=38 confirmed as invoice type from sample data.
         We also pull credit notes (Credit > 0) and debit notes.
         """
-        date_filter = ""
         params      = []
+        date_filter = self._exclusion_sql(params)
 
         if since:
-            date_filter = "AND ar.TxDate > ?"
+            date_filter += " AND ar.TxDate > ?"
             params.append(since)
 
         if after_id is not None:
@@ -148,16 +188,20 @@ class Sage200ODBCClient:
                 c.Physical5         AS buyer_state,
                 c.PhysicalPC        AS buyer_postal,
                 c.Email             AS buyer_email,
+                c.Telephone         AS buyer_phone,
 
                 ar.Debit            AS debit_amount,
                 ar.Credit           AS credit_amount,
                 ar.Tax_Amount       AS vat_amount,
                 ar.fExchangeRate    AS exchange_rate,
                 ar.iCurrencyID      AS currency_id,
-                ar.InvNumKey        AS inv_num_key
+                ar.InvNumKey        AS inv_num_key,
+                n.InvDisc           AS invoice_discount_percent,
+                n.InvTotExcl        AS document_net_amount
 
             FROM PostAR ar
             LEFT JOIN Client c ON ar.AccountLink = c.DCLink
+            LEFT JOIN InvNum n ON n.AutoIndex = ar.InvNumKey AND ar.InvNumKey > 0
             WHERE (ar.Debit > 0 OR ar.Credit > 0)   -- brackets matter: AND binds tighter than OR
             {date_filter}
             ORDER BY ar.AutoIdx ASC
@@ -171,20 +215,7 @@ class Sage200ODBCClient:
             columns = [col[0] for col in cursor.description]
 
             for row in rows:
-                inv = dict(zip(columns, row))
-
-                # Calculate amounts
-                debit  = float(inv.get("debit_amount")  or 0)
-                credit = float(inv.get("credit_amount") or 0)
-                vat    = float(inv.get("vat_amount")    or 0)
-
-                inv["gross_amount"]       = debit if debit > 0 else credit
-                inv["vat_amount"]         = abs(vat)
-                inv["net_amount"]         = round(
-                    inv["gross_amount"] - inv["vat_amount"], 2
-                )
-                inv["transaction_type"]   = 1 if debit > 0 else 2
-                inv["currency_code"]      = "NGN"
+                inv = self._finish_header(dict(zip(columns, row)))
 
                 # Pull line items
                 inv_num_key = inv.get("inv_num_key")
@@ -220,14 +251,18 @@ class Sage200ODBCClient:
                 c.Physical4         AS buyer_city,
                 c.PhysicalPC        AS buyer_postal,
                 c.Email             AS buyer_email,
+                c.Telephone         AS buyer_phone,
                 ar.Debit            AS debit_amount,
                 ar.Credit           AS credit_amount,
                 ar.Tax_Amount       AS vat_amount,
                 ar.fExchangeRate    AS exchange_rate,
                 ar.iCurrencyID      AS currency_id,
-                ar.InvNumKey        AS inv_num_key
+                ar.InvNumKey        AS inv_num_key,
+                n.InvDisc           AS invoice_discount_percent,
+                n.InvTotExcl        AS document_net_amount
             FROM PostAR ar
             LEFT JOIN Client c ON ar.AccountLink = c.DCLink
+            LEFT JOIN InvNum n ON n.AutoIndex = ar.InvNumKey AND ar.InvNumKey > 0
             WHERE ar.AutoIdx = ?
         """
         with self.get_connection() as conn:
@@ -236,15 +271,7 @@ class Sage200ODBCClient:
             row = cursor.fetchone()
             if not row:
                 return None
-            inv    = self._row_to_dict(cursor, row)
-            debit  = float(inv.get("debit_amount")  or 0)
-            credit = float(inv.get("credit_amount") or 0)
-            vat    = float(inv.get("vat_amount")    or 0)
-            inv["gross_amount"]     = debit if debit > 0 else credit
-            inv["vat_amount"]       = abs(vat)
-            inv["net_amount"]       = round(inv["gross_amount"] - inv["vat_amount"], 2)
-            inv["transaction_type"] = 1 if debit > 0 else 2
-            inv["currency_code"]    = "NGN"
+            inv    = self._finish_header(self._row_to_dict(cursor, row))
             inv["lines"]            = self.get_invoice_lines(
                 conn, inv.get("inv_num_key")
             )
@@ -273,6 +300,9 @@ class Sage200ODBCClient:
                 fQuantityLineTaxAmount          AS vat_amount,
                 fTaxRate                        AS vat_rate,
                 fLineDiscount                   AS line_discount,
+                fQtyLastProcess                 AS qty_invoiced,
+                fQtyLastProcessLineTotExcl      AS invoiced_net_amount,
+                fQtyLastProcessLineTaxAmount    AS invoiced_vat_amount,
                 iStockCodeID                    AS stock_code_id,
                 iUnitsOfMeasureID               AS unit_of_measure_id
             FROM _btblInvoiceLines
@@ -283,7 +313,26 @@ class Sage200ODBCClient:
         cursor.execute(sql, [inv_num_key])
         rows    = cursor.fetchall()
         columns = [col[0] for col in cursor.description]
-        return [dict(zip(columns, row)) for row in rows]
+        return self.invoiced_lines([dict(zip(columns, row)) for row in rows])
+
+    @staticmethod
+    def invoiced_lines(lines: List[Dict]) -> List[Dict]:
+        """
+        A sales order's lines stay on the document after it is invoiced, including
+        lines not (yet) invoiced. When the document was processed (any line has a
+        processed quantity), keep only what was invoiced, at the invoiced amounts.
+        """
+        if not any(float(l.get("qty_invoiced") or 0) > 0 for l in lines):
+            return lines
+        kept = []
+        for line in lines:
+            qty = float(line.get("qty_invoiced") or 0)
+            if qty <= 0:
+                continue
+            kept.append(dict(line, quantity=qty,
+                             line_net_amount=line.get("invoiced_net_amount"),
+                             vat_amount=line.get("invoiced_vat_amount")))
+        return kept
 
     # ── CUSTOMERS ─────────────────────────────────────────────
 
@@ -340,14 +389,17 @@ class Sage200ODBCClient:
 
     def count_invoices(self) -> int:
         """Count AR transactions with amounts."""
-        sql = "SELECT COUNT(*) FROM PostAR WHERE Debit > 0 OR Credit > 0"
+        params = []
+        sql = "SELECT COUNT(*) FROM PostAR ar WHERE (ar.Debit > 0 OR ar.Credit > 0)" + self._exclusion_sql(params)
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute(sql)
+            cursor.execute(sql, params)
             return cursor.fetchone()[0]
 
     def get_sample_invoices(self, limit: int = 3) -> List[Dict]:
         """Pull recent invoices without lines — fast diagnostic method."""
+        params = []
+        exclusion = self._exclusion_sql(params)
         sql = f"""
             SELECT TOP {limit}
                 ar.AutoIdx          AS invoice_id,
@@ -361,12 +413,12 @@ class Sage200ODBCClient:
                 ar.InvNumKey        AS inv_num_key
             FROM PostAR ar
             LEFT JOIN Client c ON ar.AccountLink = c.DCLink
-            WHERE ar.Debit > 0 OR ar.Credit > 0
+            WHERE (ar.Debit > 0 OR ar.Credit > 0){exclusion}
             ORDER BY ar.TxDate DESC, ar.AutoIdx DESC
         """
         with self.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute(sql)
+            cursor.execute(sql, params)
             rows    = cursor.fetchall()
             columns = [col[0] for col in cursor.description]
             result  = []
@@ -390,3 +442,19 @@ class Sage200ConnectionError(Exception):
 
 class Sage200DataError(Exception):
     pass
+
+def is_not_an_invoice(raw: Dict) -> bool:
+    """True for Sage rows that are not tax invoices (see SAGE200_EXCLUDED_TR_TYPES)."""
+    return Sage200ODBCClient.is_excluded(raw)
+
+
+def excluded_record_ids(client: "Sage200ODBCClient") -> List[str]:
+    """Sage record numbers (PostAR.AutoIdx) of rows that are not tax invoices."""
+    codes = client.excluded_tr_types()
+    if not codes:
+        return []
+    sql = f"SELECT AutoIdx FROM PostAR WHERE Id IN ({', '.join('?' for _ in codes)})"
+    with client.get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(sql, codes)
+        return [str(r[0]) for r in cursor.fetchall()]

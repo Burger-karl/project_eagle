@@ -1,0 +1,20 @@
+# Never in the image: secrets, local data, environments
+.env
+*.env.local
+db.sqlite3*
+.venv/
+venv/
+.git/
+.claude/
+logs/*
+!logs/.gitkeep
+media/
+staticfiles/
+celerybeat-schedule*
+celerybeat.pid
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.idea/
+.vscode/
+apps/dashboard/frontend/node_modules/

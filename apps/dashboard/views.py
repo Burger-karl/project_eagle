@@ -15,6 +15,7 @@ user's session, so no API token is needed.
 import json
 from datetime import timedelta
 
+from django.conf import settings
 from django.contrib.admin.views.decorators import staff_member_required
 from django.core.exceptions import ValidationError
 from django.db.models import Count
@@ -88,7 +89,8 @@ class DashboardView(View):
         return render(
             request,
             "dashboard/index.html",
-            {"endpoints_json": json.dumps(_endpoints())},
+            {"endpoints_json": json.dumps(_endpoints()),
+             "si_name": settings.SI_NAME, "si_licence": settings.SI_LICENCE_NUMBER},
         )
 
 
@@ -197,8 +199,16 @@ class SagePullView(APIView):
             return Response({"error": str(exc)}, status=400)
 
         from apps.dashboard.tasks import pull_sage200_batch
+        from utils.tasks import run_or_queue
         try:
-            pull_sage200_batch.delay(str(company.id), count)
+            run = run_or_queue(pull_sage200_batch, str(company.id), count)
+            if not run["queued"]:  # Redis is off: the pull ran here and its summary is saved
+                summary = run["result"] or {}
+                if run["error"] or summary.get("error"):
+                    return Response({"error": run["error"] or summary["error"]}, status=400)
+                return Response({"message": f"Pulled now (Redis is off): {summary.get('pulled', 0)} read, "
+                                            f"{summary.get('cleared', 0)} cleared, {summary.get('failed', 0)} failed.",
+                                 "count": count}, status=200)
         except Exception:
             return Response(
                 {

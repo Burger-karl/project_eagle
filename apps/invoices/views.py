@@ -147,6 +147,28 @@ class InvoiceDetailView(generics.RetrieveAPIView):
 # MANUAL SUBMISSION TRIGGERS
 # ──────────────────────────────────────────────────────────────
 
+def _send_now_or_queue(invoice, action):
+    """Queue the submission; when Redis is down, submit now and report the real outcome."""
+    from utils.tasks import run_or_queue
+    run = run_or_queue(submit_single_invoice, str(invoice.id))
+    number = invoice.sage_invoice_number
+    if run["queued"]:
+        logger.info(f"[API] {action} queued: {number} → task {run['task_id']}")
+        return Response({"message": f"{action} queued for invoice {number}", "task_id": run["task_id"],
+                         "invoice_id": str(invoice.id)}, status=202)
+
+    invoice.refresh_from_db()
+    if run["error"]:
+        return Response({"error": f"{number}: {run['error']}", "invoice_id": str(invoice.id)}, status=500)
+    if invoice.irn:
+        message = f"{number} sent now (Redis is off): cleared, IRN {invoice.irn}"
+    else:
+        reason = invoice.error_message or (run["result"] or {}).get("error") or invoice.status
+        message = f"{number} sent now (Redis is off): {invoice.status}. {reason}"
+    return Response({"message": message[:500], "invoice_id": str(invoice.id), "status": invoice.status,
+                     "irn": invoice.irn}, status=200)
+
+
 class SubmitInvoiceView(APIView):
     """
     Manually submit a specific invoice to FIRS.
@@ -166,15 +188,7 @@ class SubmitInvoiceView(APIView):
                 "irn": invoice.irn
             })
 
-        task = submit_single_invoice.delay(str(invoice.id))
-        logger.info(
-            f"[API] Manual submission triggered: {invoice.sage_invoice_number} → task {task.id}"
-        )
-        return Response({
-            "message": f"Submission queued for invoice {invoice.sage_invoice_number}",
-            "task_id": task.id,
-            "invoice_id": str(invoice.id),
-        }, status=202)
+        return _send_now_or_queue(invoice, "Submission")
 
 
 class RetryInvoiceView(APIView):
@@ -193,12 +207,9 @@ class RetryInvoiceView(APIView):
                          f"Status: {invoice.status}, Attempts: {invoice.submission_attempts}"
             }, status=400)
 
-        task = retry_single_invoice.delay(str(invoice.id))
-        return Response({
-            "message": f"Retry queued for {invoice.sage_invoice_number}",
-            "task_id": task.id,
-            "attempt": invoice.submission_attempts + 1,
-        }, status=202)
+        # retry_single_invoice only re-queues submit_single_invoice; without Redis that
+        # second hop would hang, so both paths go straight to the submission.
+        return _send_now_or_queue(invoice, "Retry")
 
 
 class PollSage200View(APIView):
@@ -209,6 +220,10 @@ class PollSage200View(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
+        from utils.tasks import broker_up
+        if not broker_up():
+            return Response({"error": "Redis is not running, so the poll cannot be queued. Use Pull on the "
+                                      "dashboard's Sage page, or start Redis and the Celery worker."}, status=503)
         task = poll_sage200_invoices.delay()
         logger.info(f"[API] Manual Sage 200 poll triggered → task {task.id}")
         return Response({

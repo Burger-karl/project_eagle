@@ -16,7 +16,6 @@ from apps.firs.providers import (
     available_providers, get_provider, resolve_provider_name,
 )
 from apps.firs.providers.digitax import DigiTaxProvider
-from apps.firs.providers.interswitch import InterswitchProvider
 
 DIGITAX = "https://api.digitax.tech/ng/v1"
 
@@ -113,19 +112,23 @@ class TestDigiTaxPayload:
         line = dict(mapped_invoice()["lines"][0], vat_rate=0.0, tax_category="Z")
         item = self.p.build_payload(mapped_invoice(lines=[line]))["items"][0]
         assert item["tax_rate"] == 0.0
-        assert item["tax_category_code"] == "ZERO_RATED_VAT"
+        assert item["tax_category_code"] == "ZERO_VAT"   # NRS code (GET /resources/tax-categories)
 
     def test_item_id_per_tax_category(self, settings):
         settings.DIGITAX_ITEM_ID = "item_default"
-        settings.DIGITAX_ITEM_IDS = {"ZERO_RATED_VAT": "item_zero"}
+        settings.DIGITAX_ITEM_IDS = {"ZERO_VAT": "item_zero"}
         line_z = dict(mapped_invoice()["lines"][0], vat_rate=0.0, tax_category="Z")
         items = self.p.build_payload(mapped_invoice(lines=[mapped_invoice()["lines"][0], line_z]))["items"]
         assert [i["item_id"] for i in items] == ["item_default", "item_zero"]
 
     def test_b2b_party_fields(self):
-        payload = self.p.build_payload(mapped_invoice(invoice_type="B2B", buyer_tin="12345678-0001"))
+        # POST /invoices names the buyer only by party_id; it is resolved from the TIN at
+        # submit (see test_digitax_sandbox.TestParties), never the shared B2C default party.
+        payload = self.p.build_payload(mapped_invoice(invoice_type="B2B", buyer_tin="12345678-0001",
+                                                      party_id="party_buyer"))
         assert payload["invoice_kind"] == "B2B"
-        assert payload["party_tin"] == "12345678-0001"
+        assert payload["party_id"] == "party_buyer"
+        assert "party_tin" not in payload
 
 
 # ── DigiTax HTTP ─────────────────────────────────────────────
@@ -182,67 +185,7 @@ class TestDigiTaxSubmit:
         assert self.p.normalise_status("WEIRD") == ProviderStatus.UNKNOWN
 
 
-# ── Interswitch ──────────────────────────────────────────────
-
-ISW_BASE = "https://isw.test/einvoice/api/v1"
-ISW_TOKEN = "https://isw.test/passport/oauth/token"
-
-
-@pytest.fixture
-def isw_settings(settings):
-    settings.INTERSWITCH_BASE_URL = ISW_BASE
-    settings.INTERSWITCH_TOKEN_URL = ISW_TOKEN
-    settings.INTERSWITCH_SUBMIT_PATH_B2C = "/invoices/b2c"
-    settings.INTERSWITCH_STATUS_PATH = "/invoices/{id}"
-    from django.core.cache import cache
-    cache.clear()
-    return settings
-
-
-class TestInterswitch:
-
-    def test_missing_credentials(self, isw_settings):
-        isw_settings.INTERSWITCH_CLIENT_ID = ""
-        isw_settings.INTERSWITCH_CLIENT_SECRET = ""
-        with pytest.raises(ProviderConfigError):
-            InterswitchProvider.from_settings(company(firs_api_key="", firs_secret_key=""))
-
-    def test_missing_base_url(self, settings):
-        settings.INTERSWITCH_BASE_URL = ""
-        with pytest.raises(ProviderConfigError):
-            InterswitchProvider.from_settings(company())
-
-    @responses.activate
-    def test_token_cached_and_submit(self, isw_settings):
-        responses.post(ISW_TOKEN, json={"access_token": "tok", "expires_in": 3600})
-        responses.post(f"{ISW_BASE}/invoices/b2c", status=201,
-                       json={"data": {"irn": "IRN-ISW-1", "status": "SIGNED", "id": "isw-1"}})
-        p = InterswitchProvider.from_settings(company())
-        p.retry_backoff = (0, 0, 0)
-        r1 = p.submit(mapped_invoice())
-        r2 = p.submit(mapped_invoice())
-        assert r1.success and r1.irn == "IRN-ISW-1" and r1.provider_status == ProviderStatus.SIGNED
-        assert r2.success
-        token_calls = [c for c in responses.calls if c.request.url == ISW_TOKEN]
-        assert len(token_calls) == 1
-        assert responses.calls[1].request.headers["Authorization"] == "Bearer tok"
-
-    @responses.activate
-    def test_token_failure_is_a_failed_result(self, isw_settings):
-        responses.post(ISW_TOKEN, status=401, json={"error": "invalid_client"})
-        p = InterswitchProvider.from_settings(company())
-        r = p.submit(mapped_invoice())
-        assert not r.success and "token" in r.error.lower()
-
-    def test_bad_mapped_data_is_a_failed_result(self, isw_settings):
-        p = InterswitchProvider.from_settings(company())
-        r = p.submit({"invoice_type": "B2C"})
-        assert not r.success and "Payload build failed" in r.error
-
-    def test_tin_validation_unsupported_until_configured(self, isw_settings):
-        isw_settings.INTERSWITCH_TIN_PATH = ""
-        p = InterswitchProvider.from_settings(company())
-        assert p.validate_tin("123") == {"success": True, "supported": False, "tin": "123"}
+# Interswitch adapter tests: tests/test_firs/test_interswitch.py
 
 
 # ── Pipeline integration (Sage 200) ──────────────────────────
@@ -360,7 +303,7 @@ def test_digitax_payload_with_decimal_amounts_is_json_safe():
     """Mappers return Decimal; requests' json= would crash on it if any slipped through."""
     import json
     line = dict(mapped_invoice()["lines"][0], quantity=Decimal("2"), unit_price=Decimal("1000.00"),
-                vat_rate=Decimal("7.5"))
+                line_net_amount=Decimal("2000.00"), vat_rate=Decimal("7.5"))
     payload = DigiTaxProvider(credentials={"api_key": "k"}, base_url=DIGITAX).build_payload(
         mapped_invoice(lines=[line], due_date=date(2026, 12, 1)))
     json.dumps(payload)

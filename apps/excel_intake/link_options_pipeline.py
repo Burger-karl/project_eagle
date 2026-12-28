@@ -134,8 +134,10 @@ def run_link_options_file(
         else:
             try:
                 from apps.firs.providers import get_provider
+                from apps.compliance.gateway import transmit
                 provider   = get_provider(company)
-                submission = provider.submit(mapped)
+                submission = transmit(provider, mapped, client=company,
+                                      source="LINK_OPTIONS", source_ref=inv_num)
                 result["provider"]            = provider.name
                 result["provider_payload"]    = submission.payload
                 result["provider_invoice_id"] = submission.provider_invoice_id

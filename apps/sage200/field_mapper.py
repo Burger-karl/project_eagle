@@ -26,6 +26,7 @@ from decimal import Decimal
 from typing import Dict, Optional
 
 from apps.invoices.models import BuyerTINMapping, InvoiceType, DocumentType
+from apps.firs.amounts import finalise_amounts
 from utils.currency import get_ngn_exchange_rate
 
 logger = logging.getLogger("apps.sage200")
@@ -47,7 +48,7 @@ UNIT_CODE_MAP = {
     4:   "KGM",  # Kilogram
     5:   "LTR",  # Litre
     6:   "MTR",  # Metre
-    7:   "BX",   # Box
+    7:   "XBX",  # Box (NRS has no "BX"; the UN/ECE package code is XBX)
     None: "EA",  # Default
 }
 
@@ -123,6 +124,8 @@ class Sage200FieldMapper:
                 "buyer_city":    self._safe("buyer_city", ""),
                 "buyer_country": "NG",
                 "buyer_postal":  self._safe("buyer_postal", ""),
+                "buyer_email":   self._safe("buyer_email", ""),
+                "buyer_phone":   self._safe("buyer_phone", ""),
 
                 # ── Amounts ─────────────────────────────────────
                 "net_amount":    Decimal(str(self.raw.get("net_amount",   0) or 0)),
@@ -140,6 +143,14 @@ class Sage200FieldMapper:
                 "original_currency": self._safe("currency_code", "NGN"),
                 "exchange_rate":     self._exchange_rate(),
             }
+
+            # Legacy 5% VAT -> 7.5%, invoice discount, lines reconciled to the posted
+            # net, VAT the way NRS computes it. Sets net/VAT/gross from the result.
+            finalise_amounts(
+                mapped,
+                invoice_net=self.raw.get("net_amount"),
+                discount_percent=self.raw.get("invoice_discount_percent") or 0,
+            )
 
             logger.debug(
                 f"[Mapper] Mapped {mapped['invoice_number']} "
@@ -262,7 +273,9 @@ class Sage200FieldMapper:
 
         mapped_lines = []
         for i, line in enumerate(lines, start=1):
-            vat_rate = float(line.get("vat_rate", 7.5) or 7.5)
+            # is-None check, not "or": a genuine 0% (zero-rated) line must stay 0, not become 7.5
+            _raw_rate = line.get("vat_rate")
+            vat_rate = float(_raw_rate) if _raw_rate is not None and _raw_rate != "" else 7.5
             qty      = float(line.get("quantity", 1)   or 1)
             price    = float(line.get("unit_price_excl", 0) or 0)
             net      = float(line.get("line_net_amount", 0) or qty * price)
