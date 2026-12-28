@@ -39,6 +39,17 @@ services:
         sync: false
       - key: EAGLE_SEED_DEMO            # 1 = sample invoices on the dashboard
         value: "1"
+      - key: DEMO_MODE                  # no Sage or Redis here: the dashboard says so instead of showing errors
+        value: "True"
+      # The client invoices are sent for, created at first start (Excel intake only).
+      - key: EAGLE_CLIENT_NAME
+        sync: false
+      - key: EAGLE_CLIENT_TIN
+        sync: false
+      - key: EAGLE_CLIENT_ADDRESS
+        sync: false
+      - key: EAGLE_CLIENT_EMAIL
+        sync: false
       - key: SI_NAME
         value: Project Eagle (demo)
       - key: SI_LICENCE_NUMBER

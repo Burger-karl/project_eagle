@@ -33,6 +33,7 @@ module.exports = {
         line: token("line"),
         focus: token("focus"),
         brand: { DEFAULT: token("brand"), hover: token("brand-hover"), on: token("brand-on") },
+        accent: { DEFAULT: token("accent"), soft: token("accent-soft") },
         side: {
           DEFAULT: token("side"),
           ink: token("side-ink"),

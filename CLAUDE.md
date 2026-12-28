@@ -65,3 +65,7 @@ NITDA's e-invoicing guideline (s.10-16, Appendix 1) defines what an SI must do; 
 - One image (`Dockerfile`, Debian bookworm) runs the web app via `deploy/start.sh` (migrate, optional superuser/demo seed from env, gunicorn). `--build-arg MSODBC=1` adds the SQL Server driver; without it only unixODBC is installed so `pyodbc` imports.
 - `render.yaml` is the free-plan demo (web + Postgres, no Celery). `DATABASE_URL` overrides `DB_*`; production adds `RENDER_EXTERNAL_HOSTNAME` to `ALLOWED_HOSTS`, trusts `X-Forwarded-Proto`, serves static files with WhiteNoise. `/healthz/` needs no login or DB.
 - `SANDBOX_ONLY=True` makes `gateway.transmit()` call `provider.ensure_sandbox()` and refuse otherwise. Keep it on for demos. See `docs/DEPLOY_RENDER.md`.
+- `DEMO_MODE=True` (hosted demo): health reports Sage and Redis as `not_used`, the dashboard hides Sage pulls and labels Sage data as sample. `manage.py ensure_client` creates the client from `EAGLE_CLIENT_*` (run by `start.sh`).
+- PWA: `apps/dashboard/pwa.py` serves `/manifest.webmanifest`, `/sw.js` (root scope) and `/offline/` from `templates/pwa/`. The worker never caches `/api/`, `/dashboard/api/` or `/admin/`. Icons in `static/dashboard/icons/` (PNGs rendered from the SVGs).
+- Dashboard CSS is Tailwind, built from `apps/dashboard/frontend` (`npm run build`); rebuild after changing classes in the template or `dashboard.js`.
+- `docs/CLIENT_ONBOARDING.md` is written for client companies; keep it in step with mapper and intake behaviour.

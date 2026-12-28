@@ -437,7 +437,7 @@ class DigiTaxProvider(AccessPointProvider):
         return self._to_result(self._request("GET", f"/invoices/{provider_invoice_id}"), {})
 
     def health_check(self) -> Dict[str, Any]:
-        r = self._request("GET", "/invoices?page=1&per_page=1")
+        r = self._request("GET", "/invoices?page=1&per_page=1", attempts=1, timeout=(4, 8))  # a ping, not a submission
         return {"success": r["success"], "provider": self.name, "base_url": self.base_url,
                 "environment": "sandbox" if self.is_sandbox_key else "LIVE",
                 "detail": r.get("error") or "authenticated"}

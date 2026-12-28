@@ -41,35 +41,39 @@ def findings(include_app_health: bool = False, audit_limit: int = 200) -> List[D
     stamp_before = now - timedelta(hours=settings.SI_STAMP_GRACE_HOURS)
     out: List[Dict] = []
     cleared = [InvoiceStatus.CLEARED, InvoiceStatus.WRITTEN_BACK]
+    # Inactive clients (e.g. seed_demo_data's sample client) are never sent, so
+    # their rows are not something anyone has to act on.
+    invoices = Invoice.objects.filter(client__is_active=True)
+    rows = ExcelInvoice.objects.filter(upload__client__is_active=True)
 
-    stuck = (Invoice.objects.filter(status=InvoiceStatus.SUBMITTING, last_attempt_at__lt=stuck_before).count()
-             + ExcelInvoice.objects.filter(status=ExcelRowStatus.SUBMITTED, updated_at__lt=stuck_before).count())
+    stuck = (invoices.filter(status=InvoiceStatus.SUBMITTING, last_attempt_at__lt=stuck_before).count()
+             + rows.filter(status=ExcelRowStatus.SUBMITTED, updated_at__lt=stuck_before).count())
     if stuck:
         out.append(_finding(ERROR, "STUCK_SUBMITTING", stuck,
                             f"{stuck} invoice(s) have been submitting for over {settings.SI_STUCK_MINUTES} minutes"))
 
-    exhausted = (Invoice.objects.filter(status=InvoiceStatus.FAILED, submission_attempts__gte=MAX_ATTEMPTS).count()
-                 + ExcelInvoice.objects.filter(status=ExcelRowStatus.FAILED,
+    exhausted = (invoices.filter(status=InvoiceStatus.FAILED, submission_attempts__gte=MAX_ATTEMPTS).count()
+                 + rows.filter(status=ExcelRowStatus.FAILED,
                                                submission_attempts__gte=MAX_ATTEMPTS).count())
     if exhausted:
         out.append(_finding(ERROR, "RETRIES_EXHAUSTED", exhausted,
                             f"{exhausted} invoice(s) failed {MAX_ATTEMPTS} times and need a person to fix them"))
 
-    blocked = Invoice.objects.filter(status=InvoiceStatus.FAILED, error_code="COMPLIANCE_CHECK").count() \
-        + ExcelInvoice.objects.filter(status=ExcelRowStatus.FAILED, error_message__startswith="Not sent (SI checks)").count()
+    blocked = invoices.filter(status=InvoiceStatus.FAILED, error_code="COMPLIANCE_CHECK").count() \
+        + rows.filter(status=ExcelRowStatus.FAILED, error_message__startswith="Not sent (SI checks)").count()
     if blocked:
         out.append(_finding(WARNING, "FAILED_SI_CHECKS", blocked,
                             f"{blocked} invoice(s) were not sent because the source data is incomplete or inconsistent"))
 
-    no_stamp = (Invoice.objects.filter(status__in=cleared, qr_code="", csid="", cleared_at__lt=stamp_before).count()
-                + ExcelInvoice.objects.filter(status=ExcelRowStatus.CLEARED, qr_code="", csid="",
+    no_stamp = (invoices.filter(status__in=cleared, qr_code="", csid="", cleared_at__lt=stamp_before).count()
+                + rows.filter(status=ExcelRowStatus.CLEARED, qr_code="", csid="",
                                               cleared_at__lt=stamp_before).count())
     if no_stamp:
         out.append(_finding(WARNING, "MISSING_NRS_STAMP", no_stamp,
                             f"{no_stamp} cleared invoice(s) still have no QR code / CSID after "
                             f"{settings.SI_STAMP_GRACE_HOURS} hours"))
 
-    not_written = Invoice.objects.filter(status=InvoiceStatus.CLEARED, cleared_at__lt=stamp_before) \
+    not_written = invoices.filter(status=InvoiceStatus.CLEARED, cleared_at__lt=stamp_before) \
         .exclude(client__sage_client_id="").count()
     if not_written:
         out.append(_finding(WARNING, "NOT_WRITTEN_BACK", not_written,

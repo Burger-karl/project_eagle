@@ -4,7 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Eagle{% endblock %}</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230B5D46'/%3E%3Cpath d='M6 24c4-1 7-6 10-15 3 9 6 14 10 15M12 19h8' fill='none' stroke='white' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="icon" type="image/svg+xml" href="{% static 'dashboard/icons/icon.svg' %}">
+  <link rel="icon" type="image/png" sizes="32x32" href="{% static 'dashboard/icons/favicon-32.png' %}">
+  {# Installable app (PWA): manifest, theme colour and iOS home-screen icon #}
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" content="#0a101e">
+  <meta name="application-name" content="Eagle">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Eagle">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="apple-touch-icon" href="{% static 'dashboard/icons/apple-touch-icon.png' %}">
   {# Both files are served from this site, which the Content-Security-Policy allows. #}
   <script src="{% static 'dashboard/js/theme.js' %}"></script>
   <link rel="stylesheet" href="{% static 'dashboard/css/dashboard.css' %}">

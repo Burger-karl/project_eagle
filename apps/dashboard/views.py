@@ -7,6 +7,7 @@ read-only JSON endpoints for things the existing API does not expose:
     GET /dashboard/               the page (staff users only)
     GET /dashboard/api/daily/     invoices per day, grouped for the chart
     GET /dashboard/api/clients/   active clients, for the upload and TIN forms
+    GET /dashboard/api/transmissions/  recent signed NRS transmissions (every intake path)
 
 Everything else the page needs comes from the existing endpoints under
 /api/invoices/ and /api/excel/. The page calls them with the signed-in
@@ -18,7 +19,7 @@ from datetime import timedelta
 from django.conf import settings
 from django.contrib.admin.views.decorators import staff_member_required
 from django.core.exceptions import ValidationError
-from django.db.models import Count
+from django.db.models import Count, Q
 from django.shortcuts import render
 from django.urls import reverse
 from django.utils import timezone
@@ -77,6 +78,10 @@ def _endpoints() -> dict:
         "clients": reverse("dashboard:clients"),
         "sagePreview": reverse("dashboard:sage-preview"),
         "sagePull": reverse("dashboard:sage-pull"),
+        "transmissions": reverse("dashboard:transmissions"),
+        "complianceStatus": reverse("compliance-status"),
+        "complianceReport": reverse("compliance-report"),
+        "complianceKeys": reverse("compliance-keys"),
     }
 
 
@@ -90,7 +95,9 @@ class DashboardView(View):
             request,
             "dashboard/index.html",
             {"endpoints_json": json.dumps(_endpoints()),
-             "si_name": settings.SI_NAME, "si_licence": settings.SI_LICENCE_NUMBER},
+             "si_name": settings.SI_NAME, "si_licence": settings.SI_LICENCE_NUMBER,
+             "demo_mode": settings.DEMO_MODE, "sandbox_only": settings.SANDBOX_ONLY,
+             "app_provider": getattr(settings, "APP_PROVIDER", "")},
         )
 
 
@@ -149,6 +156,46 @@ class ClientListView(APIView):
                 for c in clients
             ]
         )
+
+
+class TransmissionsView(APIView):
+    """
+    The latest NRS transmissions from the signed audit trail, for every intake
+    path (Sage 200, Sage 300, Excel). Payloads and responses are left out.
+
+    Query params:
+        limit  how many recent records to return (1 to 50, default 12)
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from apps.compliance.models import TransmissionRecord
+
+        try:
+            limit = max(1, min(50, int(request.query_params.get("limit", 12))))
+        except (TypeError, ValueError):
+            limit = 12
+        qs = TransmissionRecord.objects.all()
+        totals = qs.aggregate(
+            total=Count("id"),
+            accepted=Count("id", filter=Q(success=True)),
+            blocked=Count("id", filter=Q(blocked=True)),
+        )
+        totals["failed"] = totals["total"] - totals["accepted"] - totals["blocked"]
+        by_source = dict(qs.order_by().values_list("source").annotate(n=Count("id")).values_list("source", "n"))
+        recent = [
+            {
+                "id": str(r.id), "recorded_at": r.recorded_at, "source": r.source,
+                "source_label": r.get_source_display(), "client": r.client.name if r.client else "",
+                "invoice_number": r.invoice_number, "provider": r.provider, "success": r.success,
+                "blocked": r.blocked, "irn": r.irn, "error_code": r.error_code, "error": r.error[:300],
+                "problems": r.problems[:5], "warnings": r.warnings[:5], "seq": r.seq,
+                "entry_hash": r.entry_hash, "key_id": r.key_id, "has_qr": bool(r.qr_code),
+            }
+            for r in qs.select_related("client").order_by("-recorded_at")[:limit]
+        ]
+        return Response({"totals": totals, "by_source": by_source, "recent": recent})
 
 
 def _chosen_client(request):

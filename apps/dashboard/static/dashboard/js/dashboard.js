@@ -14,6 +14,9 @@
   const EP = JSON.parse(root.dataset.endpoints);
   const CSRF = root.dataset.csrf;
   const LOGIN = root.dataset.login;
+  const DEMO = root.dataset.demo === "1"; // hosted demo: no Sage, no Redis (settings.DEMO_MODE)
+  const SANDBOX_ONLY = root.dataset.sandboxOnly === "1";
+  const PROVIDER = { digitax: "DigiTax", interswitch: "Interswitch" }[root.dataset.provider] || root.dataset.provider || "APP";
   const PAGE_SIZE = 50;
   const MAX_RETRIES = 5; // mirrors Invoice.is_retryable on the server
 
@@ -137,7 +140,24 @@
   const rows = (d) => (Array.isArray(d) ? d : (d && d.results) || []);
 
   /* ---------- state, toasts, small UI helpers ---------- */
-  const VIEWS = ["overview", "invoices", "intake", "tins", "health"];
+  const VIEWS = ["overview", "invoices", "intake", "tins", "compliance", "health"];
+  const TITLES = { overview: "Overview", invoices: "Sage invoices", intake: "Excel intake", tins: "Buyer TINs", compliance: "SI compliance", health: "System health" };
+  const ICON = {
+    check: `<path d="M20 6L9 17l-5-5"/>`,
+    shield: `<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>`,
+    send: `<path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4z"/>`,
+    alert: `<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/>`,
+    db: `<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>`,
+    sheet: `<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 9h16M4 15h16M10 3v18"/>`,
+    lock: `<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/>`,
+    key: `<circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3L21 2M16 7l3 3M18 5l2 2"/>`,
+    cash: `<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="3"/><path d="M6 12h.01M18 12h.01"/>`,
+    clock: `<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>`,
+    chart: `<path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/>`,
+    stamp: `<path d="M5 21h14"/><path d="M6 17h12v-3a3 3 0 00-3-3h-1V9a2 2 0 10-4 0v2H9a3 3 0 00-3 3z"/>`,
+    download: `<path d="M12 4v12"/><path d="M7 11l5 5 5-5"/><path d="M4 20h16"/>`,
+  };
+  const svg = (name, cls) => `<svg viewBox="0 0 24 24" aria-hidden="true" stroke-linecap="round" stroke-linejoin="round" class="${cls || ""}">${ICON[name]}</svg>`;
   const DEFAULT_FILTERS = { search: "", status: "", invoice_type: "", date_from: "", date_to: "", page: 1 };
   const S = { view: "overview", f: Object.assign({}, DEFAULT_FILTERS), seq: 0, timer: null, attn: 0, clients: null, tinPage: 1, lastFocus: null };
 
@@ -166,26 +186,39 @@
       else a.removeAttribute("aria-current");
     });
   }
-  const pageHead = (title, sub, actions) =>
-    `<div class="mb-5 flex flex-wrap items-end justify-between gap-x-5 gap-y-3">
-       <div><h1 class="font-display text-[28px] font-bold leading-tight tracking-tight sm:text-[30px]">${esc(title)}</h1>
-       ${sub ? `<p class="mt-1 max-w-[62ch] text-mute">${esc(sub)}</p>` : ""}</div>
+  const pageHead = (title, sub, actions, eyebrow) =>
+    `<div class="mb-6 flex flex-wrap items-end justify-between gap-x-5 gap-y-3">
+       <div>${eyebrow ? `<div class="eyebrow mb-1.5 !text-accent">${esc(eyebrow)}</div>` : ""}<h1 class="font-display text-[28px] font-bold leading-tight tracking-tight sm:text-[32px]">${esc(title)}</h1>
+       ${sub ? `<p class="mt-1.5 max-w-[68ch] text-mute">${esc(sub)}</p>` : ""}</div>
        <div class="flex flex-wrap items-center gap-2.5">${actions || ""}</div></div>`;
   const empty = (title, text) =>
-    `<div class="px-[18px] py-9 text-center text-mute"><b class="mb-1 block font-display text-[17px] font-bold text-ink">${esc(title)}</b>${esc(text || "")}</div>`;
+    `<div class="px-5 py-10 text-center text-mute"><div class="mx-auto mb-3 grid h-11 w-11 place-items-center rounded-2xl bg-sunken text-mute">${svg("check", "h-5 w-5 fill-none stroke-current stroke-2")}</div><b class="mb-1 block font-display text-[16px] font-bold text-ink">${esc(title)}</b><span class="text-[13.5px]">${esc(text || "")}</span></div>`;
+  const loading = () =>
+    `<div class="flex flex-col gap-5" aria-busy="true" aria-label="Loading"><div class="skeleton h-9 w-56"></div><div class="skeleton h-40"></div>
+      <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4"><div class="skeleton h-28"></div><div class="skeleton h-28"></div><div class="skeleton h-28"></div><div class="skeleton h-28"></div></div><div class="skeleton h-64"></div></div>`;
   const errorBox = (e) =>
-    `<div role="alert" class="m-[18px] rounded-xl bg-fail-bg p-4 text-fail"><b class="block">Something went wrong</b>${esc(e.message)}
+    `<div role="alert" class="m-5 rounded-xl bg-fail-bg p-4 text-fail"><b class="block">Something went wrong</b>${esc(e.message)}
       ${e.auth ? ` <a class="font-semibold underline" href="${esc(LOGIN)}?next=${encodeURIComponent(location.pathname)}">Sign in again</a>` : ""}</div>`;
   const pager = (count, page, attr) => {
     const pages = Math.max(1, Math.ceil(count / PAGE_SIZE));
     const from = count ? (page - 1) * PAGE_SIZE + 1 : 0, to = Math.min(count, page * PAGE_SIZE);
-    return `<div class="flex items-center justify-between gap-3 border-t border-line px-[18px] py-3 text-[13.5px] text-mute">
+    return `<div class="flex items-center justify-between gap-3 border-t border-line px-5 py-3 text-[13.5px] text-mute">
       <span>${count ? `Showing ${from} to ${to} of ${count}` : "0 results"}</span>
       <div class="flex gap-2">
         <button type="button" class="btn btn-ghost btn-sm" ${attr}="${page - 1}" ${page <= 1 ? "disabled" : ""}>Previous</button>
         <button type="button" class="btn btn-ghost btn-sm" ${attr}="${page + 1}" ${page >= pages ? "disabled" : ""}>Next</button>
       </div></div>`;
   };
+  // One APP health check per minute, shared by the header and the System health page.
+  let healthCache = null;
+  function getHealth(force) {
+    if (force || !healthCache || Date.now() - healthCache.at > 60000) {
+      const p = api("GET", EP.health, { accept: [503] });
+      healthCache = { at: Date.now(), p };
+      p.catch(() => { healthCache = null; });
+    }
+    return healthCache.p;
+  }
   async function getClients() {
     if (S.clients) return S.clients;
     try { S.clients = await api("GET", EP.clients); } catch (e) { S.clients = []; }
@@ -221,7 +254,7 @@
     clearTimeout(S.timer);
     const token = ++S.seq;
     const el = $("#view");
-    if (!silent) el.innerHTML = `<p class="py-10 text-mute">Loading…</p>`;
+    if (!silent) el.innerHTML = loading();
     try {
       const out = await VIEW[S.view]();
       if (token !== S.seq) return; // the user moved on while we were loading
@@ -230,19 +263,50 @@
       if (out.refresh) S.timer = setTimeout(() => render(true), out.refresh);
     } catch (e) {
       if (token !== S.seq) return;
-      const title = { overview: "Overview", invoices: "Invoices", intake: "Excel intake", tins: "Buyer TINs", health: "System health" }[S.view];
-      el.innerHTML = pageHead(title) + `<div class="panel">${errorBox(e)}<div class="px-[18px] pb-[18px]"><button type="button" class="btn" data-act="reload">Try again</button></div></div>`;
+      el.innerHTML = pageHead(TITLES[S.view]) + `<div class="panel">${errorBox(e)}<div class="px-5 pb-5"><button type="button" class="btn" data-act="reload">Try again</button></div></div>`;
     }
   }
 
   /* ---------- overview ---------- */
+  const SOURCE_CHIP = { SAGE200: "bg-sub-bg text-sub", SAGE300: "bg-accent-soft text-accent", EXCEL: "bg-clr-bg text-clr", LINK_OPTIONS: "bg-pend-bg text-pend" };
+  const shortHash = (h) => (h ? h.slice(0, 10) + "…" : "");
+  const kpi = (icon, tone, label, value, sub) =>
+    `<div class="kpi"><div class="flex items-start justify-between gap-3"><div class="min-w-0"><div class="text-[13px] font-medium text-mute">${label}</div>
+       <div class="mt-2 truncate font-display text-[28px] font-bold leading-none tracking-tight tabular-nums">${value}</div></div>
+       <span class="kpi-icon ${tone}">${svg(icon)}</span></div><p class="mt-3 text-[13px] text-mute">${sub}</p></div>`;
+  function txState(r) {
+    if (r.success) return chip(CHIP.CLEARED, "Accepted by NRS");
+    if (r.blocked) return chip(CHIP.WARN, "Stopped by SI checks");
+    return chip(CHIP.FAILED, "Not accepted");
+  }
+  const txDetail = (r) => (r.success ? r.irn || "" : (r.problems && r.problems[0]) || r.error || r.error_code || "");
+  function transmissionRow(r) {
+    const tone = r.success ? "bg-clr-bg text-clr" : r.blocked ? "bg-pend-bg text-pend" : "bg-fail-bg text-fail";
+    return `<li class="flex flex-wrap items-start gap-x-3.5 gap-y-1.5 border-t border-line px-5 py-3">
+      <span class="kpi-icon !h-9 !w-9 ${tone}">${svg(r.success ? "check" : "alert")}</span>
+      <div class="min-w-0 flex-1 basis-[220px]">
+        <div class="flex flex-wrap items-center gap-2"><b>${esc(r.invoice_number || "—")}</b>${chip(SOURCE_CHIP[r.source] || "bg-can-bg text-can", r.source_label)}${txState(r)}</div>
+        <div class="mt-0.5 line-clamp-2 break-all text-[13px] text-mute ${r.success ? "font-mono !text-[12px]" : ""}">${esc(txDetail(r))}</div>
+      </div>
+      <div class="text-right text-[12px] text-mute"><div>${esc(rel(r.recorded_at))}</div>
+        <div class="font-mono" title="Signed record ${num(r.seq)} in ${esc(r.client || "the")} chain. Entry hash ${esc(r.entry_hash)}, key ${esc(r.key_id)}">#${num(r.seq)} · ${esc(shortHash(r.entry_hash))}</div></div></li>`;
+  }
+  const flowStep = (n, icon, title, text, tone) =>
+    `<div class="flow-step"><div class="flex items-center gap-2.5"><span class="kpi-icon !h-9 !w-9 ${tone}">${svg(icon)}</span><span class="eyebrow">Step ${n}</span></div>
+       <div class="mt-3 font-semibold">${title}</div><div class="mt-1 text-[13px] leading-snug text-mute">${text}</div></div>`;
+  const heroStat = (label, value, sub) =>
+    `<div class="hero-stat"><div class="text-[12.5px] font-medium text-white/75">${label}</div>
+       <div class="mt-1 font-display text-[30px] font-bold leading-none tracking-tight tabular-nums">${value}</div>
+       <div class="mt-1.5 text-[12px] text-white/70">${sub}</div></div>`;
+
   async function viewOverview() {
-    const [st, recent, failed, rejected, daily] = await Promise.all([
+    const [st, recent, failed, rejected, daily, tx] = await Promise.all([
       api("GET", EP.stats),
       api("GET", EP.invoices, { params: { page: 1 } }),
       api("GET", EP.invoices, { params: { status: "FAILED" } }),
       api("GET", EP.invoices, { params: { status: "REJECTED" } }),
       api("GET", EP.daily),
+      api("GET", EP.transmissions, { params: { limit: 8 } }).catch(() => null),
     ]);
     const by = st.by_status || {};
     const c = (k) => by[k] || 0;
@@ -251,6 +315,9 @@
     const rate = decided ? Math.round((done / decided) * 1000) / 10 : null;
     const total = st.total || 0;
     const attention = rows(failed).concat(rows(rejected)).slice(0, 6);
+    const t = (tx && tx.totals) || { total: 0, accepted: 0, blocked: 0, failed: 0 };
+    const txRate = t.total ? Math.round((t.accepted / t.total) * 1000) / 10 : null;
+    const sample = DEMO ? `<span class="pill" title="Seeded examples so the charts have data. They are never sent to NRS."><i class="bg-pend-solid"></i>Sample data</span>` : "";
 
     const stage = (k, title, text) =>
       `<a href="#/invoices?status=${k}" class="stage ${TONE[k]}">
@@ -258,57 +325,62 @@
          <div class="mt-1.5 font-semibold">${title}</div>
          <div class="mt-0.5 max-w-[24ch] text-[13px] text-mute">${text}</div></a>`;
     const lane = (k, cls, text) =>
-      `<a href="#/invoices?status=${k}" class="flex items-center gap-2.5 rounded-xl px-3.5 py-2 hover:ring-1 hover:ring-current ${cls}">
+      `<a href="#/invoices?status=${k}" class="flex items-center gap-2.5 rounded-xl px-3.5 py-2 transition-shadow hover:ring-1 hover:ring-current ${cls}">
          <b class="font-display text-[22px] font-bold leading-none tabular-nums">${c(k)}</b><span class="text-[13px] leading-tight">${text}</span></a>`;
     const mix = ["PENDING", "SUBMITTING", "CLEARED", "WRITTEN_BACK", "FAILED", "REJECTED", "CANCELLED"]
       .filter((k) => c(k))
       .map((k) => `<i class="block h-full border-l-2 border-panel first:border-l-0 ${SOLID[k]}" style="width:${(c(k) / total) * 100}%" title="${LABEL[k]}: ${c(k)}"></i>`)
       .join("");
-    const kpi = (label, value, sub) =>
-      `<div class="bg-panel p-4"><dt class="text-[13px] text-mute">${label}</dt>
-       <dd class="mt-1 font-display text-[26px] font-bold leading-tight tracking-tight tabular-nums">${value}
-       <small class="mt-0.5 block font-sans text-[13px] font-normal leading-snug tracking-normal text-mute">${sub}</small></dd></div>`;
 
     const html =
-      pageHead("Overview", "Sage 200 and Sage 300 are checked for new invoices every 5 minutes.",
-        `<span id="env-badge"></span>
-         <button type="button" class="btn" data-act="pull-open"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12"/><path d="M7 11l5 5 5-5"/><path d="M4 20h16"/></svg>Pull from Sage 200</button>`) +
-      `<div class="flex flex-col gap-[18px]">
-        <section class="panel" aria-labelledby="h-pipe">
-          <div class="panel-head"><h2 id="h-pipe" class="panel-title">Where invoices are right now</h2><small class="text-[13px] text-mute">${total} in total</small></div>
-          <div class="grid grid-cols-2 gap-y-2 px-[18px] pt-1 lg:grid-cols-4">
-            ${stage("PENDING", "Pending", "Pulled from Sage, waiting to go to FIRS")}
-            ${stage("SUBMITTING", "Submitting", "Being sent to FIRS now")}
-            ${stage("CLEARED", "Cleared", "FIRS approved and issued an IRN")}
-            ${stage("WRITTEN_BACK", "Written back", "IRN saved into Sage")}
+      pageHead("Overview",
+        DEMO ? "Hosted demo: invoices come in by Excel upload and go to the NRS sandbox. Sage 200 and 300 connect on the client's own network."
+             : "Sage 200 and Sage 300 are checked for new invoices every 5 minutes.",
+        DEMO ? `<a class="btn" href="#/intake">${svg("sheet")}Upload invoices</a>`
+             : `<button type="button" class="btn" data-act="pull-open">${svg("download")}Pull from Sage 200</button>`,
+        "Dashboard") +
+      `<div class="flex flex-col gap-6">
+        <section class="hero" aria-labelledby="h-hero">
+          <div class="relative grid gap-7 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] lg:items-center">
+            <div>
+              <span class="inline-flex items-center gap-2 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold backdrop-blur"><i class="block h-2 w-2 rounded-full bg-emerald-300 motion-safe:animate-pulse"></i>${esc((DEMO || SANDBOX_ONLY ? "NRS sandbox" : "NRS") + " via " + PROVIDER)}</span>
+              <h2 id="h-hero" class="mt-4 font-display text-[28px] font-bold leading-[1.08] tracking-tight sm:text-[38px]">Every invoice validated, signed and cleared with NRS.</h2>
+              <p class="mt-3 max-w-[58ch] text-[15px] leading-relaxed text-white/80">Eagle reads invoices from Sage 200, Sage 300 and Excel, checks them against NRS rules, sends them through the Access Point Provider, and keeps a signed, tamper-evident record of every transmission.</p>
+              <div class="mt-6 flex flex-wrap gap-2.5">
+                <a href="#/intake" class="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-emerald-800 shadow-lg shadow-black/10 transition-colors hover:bg-emerald-50">Send an Excel file</a>
+                <a href="#/compliance" class="inline-flex items-center gap-2 rounded-xl border border-white/30 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-white/10">See the audit trail</a>
+              </div>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              ${heroStat("Sent to NRS", t.total, "signed transmissions")}
+              ${heroStat("Accepted", t.accepted, txRate == null ? "none sent yet" : txRate + "% acceptance")}
+              ${heroStat("Stopped early", t.blocked, "bad data caught by SI checks")}
+              ${heroStat("Intake paths", 3, "Sage 200, Sage 300 and Excel")}
+            </div>
           </div>
-          <div class="flex flex-wrap items-stretch gap-2.5 px-[18px] pb-3.5 pt-1">
-            <span class="self-center pr-1 text-[13px] text-mute">Not moving forward</span>
-            ${lane("FAILED", "bg-fail-bg text-fail", `Failed<br>${st.pending_retry || 0} will retry`)}
-            ${lane("REJECTED", "bg-rej-bg text-rej", "Rejected<br>data needs fixing")}
-            ${lane("CANCELLED", "bg-can-bg text-can", "Cancelled<br>in Sage")}
-          </div>
-          <div class="mx-[18px] mb-[18px] flex h-2.5 overflow-hidden rounded-full bg-sunken" role="img" aria-label="Share of invoices by status">${mix}</div>
         </section>
 
-        <section class="panel overflow-hidden"><dl class="grid grid-cols-2 gap-px bg-line lg:grid-cols-4">
-          ${kpi("Invoiced this month", month.count, moneyShort(month.total_value) + " gross")}
-          ${kpi("Cleared today", st.cleared_today || 0, "waiting to be written back")}
-          ${kpi("Waiting to retry", st.pending_retry || 0, "failed, under " + MAX_RETRIES + " attempts")}
-          ${kpi("Clearance rate", rate == null ? "—" : rate + "%", "of invoices FIRS has decided on")}
-        </dl></section>
+        <section aria-labelledby="h-flow">
+          <div class="mb-3 flex flex-wrap items-baseline justify-between gap-2"><h2 id="h-flow" class="panel-title">How an invoice travels</h2><span class="text-[13px] text-mute">The same path for every source</span></div>
+          <div class="flow">
+            ${flowStep(1, "db", "Read from the source", "Sage 200 and Sage 300 (read-only) or an Excel file by upload, folder or email.", "bg-sub-bg text-sub")}
+            ${flowStep(2, "shield", "SI pre-checks", "TINs, VAT categories, totals to the kobo. Bad data never leaves.", "bg-pend-bg text-pend")}
+            ${flowStep(3, "send", "Sent via " + esc(PROVIDER), "The Access Point Provider forwards the invoice to NRS.", "bg-accent-soft text-accent")}
+            ${flowStep(4, "stamp", "Cleared by NRS", "NRS issues the IRN, CSID and QR code that make it a valid e-invoice.", "bg-clr-bg text-clr")}
+            ${flowStep(5, "lock", "Signed audit record", "Hash-chained and ECDSA-signed. Any later edit is detected.", "bg-wb-bg text-wb")}
+          </div>
+        </section>
 
-        <div class="grid gap-[18px] lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
-          <section class="panel" aria-labelledby="h-att">
-            <div class="panel-head"><h2 id="h-att" class="panel-title">Needs attention</h2>
-              ${attention.length ? `<a class="linkbtn" href="#/invoices?status=FAILED">See all failed</a>` : ""}</div>
-            ${attention.length
-              ? `<ul class="m-0 mt-1 list-none p-0">${attention.map(attentionRow).join("")}</ul>`
-              : empty("Nothing needs attention", "Failed and rejected invoices show up here with a way to fix them.")}
+        <div class="grid gap-6 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+          <section class="panel" aria-labelledby="h-tx">
+            <div class="panel-head"><div><h2 id="h-tx" class="panel-title">Live NRS transmissions</h2><p class="mt-0.5 text-[13px] text-mute">From the signed audit trail, every source</p></div><a class="linkbtn" href="#/compliance">Full audit trail</a></div>
+            ${tx && tx.recent.length
+              ? `<ul class="m-0 mt-2 list-none p-0">${tx.recent.map(transmissionRow).join("")}</ul>`
+              : empty("Nothing sent yet", "Upload an Excel file on the Excel intake page. Each transmission appears here with its IRN and signature.")}
           </section>
           <section class="panel" aria-labelledby="h-ch">
-            <div class="panel-head"><h2 id="h-ch" class="panel-title">Invoices by day</h2><small class="text-[13px] text-mute">last ${daily.days} days</small></div>
-            <div class="px-[18px] pb-[18px] pt-2">${dailyChart(daily.series)}
+            <div class="panel-head"><h2 id="h-ch" class="panel-title">Sage invoices by day</h2><div class="flex items-center gap-2">${sample}<small class="text-[13px] text-mute">last ${daily.days} days</small></div></div>
+            <div class="px-5 pb-5 pt-2">${dailyChart(daily.series)}
               <div class="mt-2 flex flex-wrap gap-x-4 gap-y-1.5 text-[13px] text-mute">
                 <span><i class="mr-1.5 inline-block h-2.5 w-2.5 rounded-[3px] bg-clr-solid"></i>Cleared</span>
                 <span><i class="mr-1.5 inline-block h-2.5 w-2.5 rounded-[3px] bg-sub-solid"></i>In progress</span>
@@ -317,31 +389,55 @@
           </section>
         </div>
 
-        <section class="panel" aria-labelledby="h-rec">
-          <div class="panel-head"><h2 id="h-rec" class="panel-title">Latest invoices</h2><a class="linkbtn" href="#/invoices">Open all invoices</a></div>
-          ${invoiceTable(rows(recent).slice(0, 10))}
+        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          ${kpi("cash", "bg-accent-soft text-accent", "Invoiced this month", month.count, moneyShort(month.total_value) + " gross from Sage")}
+          ${kpi("check", "bg-clr-bg text-clr", "Cleared today", st.cleared_today || 0, "Sage invoices with an IRN today")}
+          ${kpi("clock", "bg-pend-bg text-pend", "Waiting to retry", st.pending_retry || 0, "failed, under " + MAX_RETRIES + " attempts")}
+          ${kpi("chart", "bg-sub-bg text-sub", "Clearance rate", rate == null ? "—" : rate + "%", "of Sage invoices NRS has decided on")}
+        </div>
+
+        <section class="panel" aria-labelledby="h-pipe">
+          <div class="panel-head"><h2 id="h-pipe" class="panel-title">Where Sage invoices are right now</h2><div class="flex items-center gap-2">${sample}<small class="text-[13px] text-mute">${total} in total</small></div></div>
+          <div class="grid grid-cols-2 gap-y-2 px-5 pt-1 lg:grid-cols-4">
+            ${stage("PENDING", "Pending", "Pulled from Sage, waiting to go to NRS")}
+            ${stage("SUBMITTING", "Submitting", "Being sent to NRS now")}
+            ${stage("CLEARED", "Cleared", "NRS approved and issued an IRN")}
+            ${stage("WRITTEN_BACK", "Written back", "IRN saved into Sage")}
+          </div>
+          <div class="flex flex-wrap items-stretch gap-2.5 px-5 pb-3.5 pt-1">
+            <span class="self-center pr-1 text-[13px] text-mute">Not moving forward</span>
+            ${lane("FAILED", "bg-fail-bg text-fail", `Failed<br>${st.pending_retry || 0} will retry`)}
+            ${lane("REJECTED", "bg-rej-bg text-rej", "Rejected<br>data needs fixing")}
+            ${lane("CANCELLED", "bg-can-bg text-can", "Cancelled<br>in Sage")}
+          </div>
+          <div class="mx-5 mb-5 flex h-2.5 overflow-hidden rounded-full bg-sunken" role="img" aria-label="Share of invoices by status">${mix}</div>
         </section>
+
+        <div class="flex flex-col gap-6">
+          <section class="panel" aria-labelledby="h-att">
+            <div class="panel-head"><h2 id="h-att" class="panel-title">Needs attention</h2>
+              ${attention.length ? `<a class="linkbtn" href="#/invoices?status=FAILED">See all failed</a>` : ""}</div>
+            ${attention.length
+              ? `<ul class="m-0 mt-1 grid list-none p-0 lg:grid-cols-2">${attention.map(attentionRow).join("")}</ul>`
+              : empty("Nothing needs attention", "Failed and rejected invoices show up here with a way to fix them.")}
+          </section>
+          <section class="panel" aria-labelledby="h-rec">
+            <div class="panel-head"><h2 id="h-rec" class="panel-title">Latest Sage invoices</h2><a class="linkbtn" href="#/invoices">Open all</a></div>
+            ${invoiceTable(rows(recent).slice(0, 8))}
+          </section>
+        </div>
       </div>`;
 
     return {
       html,
       refresh: 30000,
-      after() {
-        setAttention(c("FAILED") + c("REJECTED"));
-        // Health checks are slow (database, FIRS, Redis), so they never block the page.
-        api("GET", EP.health, { accept: [503] }).then((h) => {
-          const el = $("#env-badge");
-          if (!el || !h) return;
-          const prod = h.environment === "PRODUCTION";
-          el.innerHTML = chip(prod ? "bg-fail-bg text-fail" : "bg-pend-bg text-pend", prod ? "Production" : "Sandbox");
-        }).catch(() => {});
-      },
+      after() { setAttention(c("FAILED") + c("REJECTED")); },
     };
   }
   function attentionRow(i) {
     const act = actionFor(i);
     const tries = num(i.submission_attempts) + " of " + MAX_RETRIES + " tries" + (act === "retry" && i.next_retry_at ? ", next " + rel(i.next_retry_at) : "");
-    return `<li class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-line px-[18px] py-3">
+    return `<li class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-line px-5 py-3 lg:odd:border-r">
       <div class="min-w-0 flex-1 basis-[230px]">
         <div class="flex flex-wrap items-center gap-x-2 gap-y-1"><button type="button" class="rowlink whitespace-nowrap" data-open="${esc(i.id)}">${esc(i.sage_invoice_number)}</button>${statusChip(i.status)}</div>
         <div class="text-[13px] text-mute">${esc(i.buyer_name)}</div>
@@ -401,17 +497,18 @@
     const f = S.f;
     const opt = (v, label, cur) => `<option value="${v}" ${cur === v ? "selected" : ""}>${label}</option>`;
     const html =
-      pageHead("Invoices", "Every invoice pulled from Sage and its journey through FIRS.",
-        `<button type="button" class="btn btn-ghost" data-act="pull-open">Pull from Sage 200</button>`) +
+      pageHead("Sage invoices", "Every invoice pulled from Sage and its journey through NRS.",
+        DEMO ? "" : `<button type="button" class="btn btn-ghost" data-act="pull-open">Pull from Sage 200</button>`, "Operate") +
+      (DEMO ? `<div class="mb-5 flex items-start gap-3 rounded-2xl border border-pend-solid/30 bg-pend-bg/60 p-4 text-[13.5px] text-pend">${svg("alert", "mt-0.5 h-5 w-5 flex-none fill-none stroke-current stroke-2")}<div><b>Sample data.</b> The hosted demo cannot reach a Sage server, so this page shows seeded examples. They are never sent to NRS. Real Sage invoices appear here once Eagle runs on the client's network.</div></div>` : "") +
       `<section class="panel">
-        <div class="grid grid-cols-2 gap-3 border-b border-line p-[18px] lg:grid-cols-[minmax(200px,2fr)_repeat(4,minmax(120px,1fr))]">
+        <div class="grid grid-cols-2 gap-3 border-b border-line p-5 lg:grid-cols-[minmax(200px,2fr)_repeat(4,minmax(120px,1fr))]">
           <div class="col-span-2 lg:col-span-1"><label class="label" for="f-q">Search</label><input id="f-q" type="search" class="input" placeholder="Invoice number, buyer, TIN or IRN" value="${esc(f.search)}"></div>
           <div><label class="label" for="f-s">Status</label><select id="f-s" class="input"><option value="">All statuses</option>${Object.keys(LABEL).map((k) => opt(k, LABEL[k], f.status)).join("")}</select></div>
           <div><label class="label" for="f-t">Type</label><select id="f-t" class="input"><option value="">All types</option>${opt("B2B", "Business to business", f.invoice_type)}${opt("B2C", "Business to consumer", f.invoice_type)}${opt("B2G", "Business to government", f.invoice_type)}</select></div>
           <div><label class="label" for="f-d1">From date</label><input id="f-d1" type="date" class="input" value="${esc(f.date_from)}"></div>
           <div><label class="label" for="f-d2">To date</label><input id="f-d2" type="date" class="input" value="${esc(f.date_to)}"></div>
         </div>
-        <div id="inv-box"><p class="px-[18px] py-8 text-mute">Loading…</p></div>
+        <div id="inv-box"><p class="px-5 py-8 text-mute">Loading…</p></div>
       </section>`;
     return {
       html,
@@ -541,22 +638,23 @@
     };
     const html =
       pageHead("Excel intake", "Invoices that arrive as spreadsheets, from a watched folder, an email inbox or a web upload.",
-        `<button type="button" class="btn btn-ghost" data-act="template">Download template</button>`) +
-      `<div class="grid gap-[18px] lg:grid-cols-[minmax(0,1fr)_320px]">
+        `<button type="button" class="btn btn-ghost" data-act="template">${svg("download")}Download template</button>`, "Operate") +
+      `<div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
         <section class="panel"><div class="panel-head"><h2 class="panel-title">Recent files</h2><small class="text-[13px] text-mute">${num(h.total_uploads)} received in total</small></div>
           ${list.length
             ? `<div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr><th class="th">File</th><th class="th">Status</th><th class="th">Progress</th></tr></thead><tbody>${list.map(fileRow).join("")}</tbody></table></div>`
             : empty("No files yet", "Drop a spreadsheet on the right, or place one in a watched folder.")}
         </section>
-        <div class="flex flex-col gap-[18px]">
-          <section class="panel"><div class="panel-head"><h2 class="panel-title">Upload a spreadsheet</h2></div><div class="px-[18px] pb-[18px] pt-2">
+        <div class="flex flex-col gap-6">
+          <section class="panel"><div class="panel-head"><h2 class="panel-title">Upload a spreadsheet</h2></div><div class="px-5 pb-5 pt-2">
             ${clients.length > 1 ? `<div class="mb-3"><label class="label" for="up-client">Client</label><select id="up-client" class="input">${clients.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("")}</select></div>` : ""}
             <label id="drop" class="block cursor-pointer rounded-xl border-2 border-dashed border-line px-4 py-7 text-center text-mute hover:border-brand hover:bg-sunken focus-within:ring-2 focus-within:ring-focus">
               <input type="file" id="file" class="sr-only" accept=".xlsx,.xls,.xlsm,.csv">
-              <b class="mb-1 block text-ink" id="drop-title">Choose a file or drop it here</b>.xls, .xlsx or CSV, up to ${num(h.max_file_size_mb)} MB</label>
-            <p class="mt-3 text-[13px] text-mute">An <b>.xls</b> file is read as Link Options print-style invoices (one invoice per sheet). Use <b>.xlsx</b> or <b>.csv</b> for the standard template. Click a file in the list to see every row and why any were not sent.</p>
+              <span class="mx-auto mb-3 grid h-12 w-12 place-items-center rounded-2xl bg-clr-bg text-clr">${svg("sheet", "h-6 w-6 fill-none stroke-current stroke-2")}</span>
+              <b class="mb-1 block text-ink" id="drop-title">Choose a file or drop it here</b><span id="drop-sub">.xls, .xlsx or CSV, up to ${num(h.max_file_size_mb)} MB</span></label>
+            <p class="mt-3 text-[13px] text-mute">Use <b>.xlsx</b> or <b>.csv</b> with the standard template. Required columns: Invoice Number, Invoice Date, Buyer Name, Item Description, Quantity, Unit Price (excl VAT), Gross Amount. A Buyer TIN makes the invoice B2B. Rows with the same invoice number become one invoice. An <b>.xls</b> file is read as Link Options print-style invoices.</p>
           </div></section>
-          <section class="panel"><div class="panel-head"><h2 class="panel-title">Intake status</h2></div><div class="px-[18px] pb-[18px] pt-2">
+          <section class="panel"><div class="panel-head"><h2 class="panel-title">Intake status</h2></div><div class="px-5 pb-5 pt-2">
             <dl class="grid grid-cols-[1fr_auto] gap-x-3 gap-y-2 text-sm tabular-nums">
               <dt class="text-mute">Watched folders</dt><dd class="text-right font-semibold">${num(h.folder_watches)}</dd>
               <dt class="text-mute">Email inboxes</dt><dd class="text-right font-semibold">${num(h.email_configs)}</dd>
@@ -575,10 +673,15 @@
           const sel = $("#up-client");
           if (sel) fd.append("client_id", sel.value);
           else if (clients.length === 1) fd.append("client_id", clients[0].id);
-          $("#drop-title").textContent = "Uploading " + f.name + "…";
+          $("#drop-title").innerHTML = `<span class="spinner mr-2 text-brand"></span>Sending ${esc(f.name)}…`;
+          $("#drop-sub").textContent = "Checking each invoice and sending it to NRS via " + PROVIDER + ". Keep this page open; it can take a minute.";
+          drop.classList.add("pointer-events-none", "opacity-80");
           try {
             const r = await api("POST", EP.excelUpload, { form: fd });
-            toast((r && r.message) || f.name + " uploaded");
+            toast(f.name + ": " + (UPLOAD_LABEL[r && r.status] || (r && r.message) || "received"), r && r.status === "FAILED");
+            await render();
+            if (r && r.upload_id) openUpload(r.upload_id);
+            return;
           } catch (e) { toast(e.message, true); }
           render();
         };
@@ -597,9 +700,9 @@
     const unvalidated = list.filter((t) => !t.is_validated).length;
     const html =
       pageHead("Buyer TINs", "Sage does not store buyer tax numbers, so each customer account is matched to its FIRS TIN here.") +
-      `<div class="flex flex-col gap-[18px]">
+      `<div class="flex flex-col gap-6">
         <section class="panel"><div class="panel-head"><h2 class="panel-title">Add a mapping</h2></div>
-          <form id="tin-form" class="grid gap-3 px-[18px] pb-[18px] pt-2 sm:grid-cols-2 lg:grid-cols-[repeat(4,minmax(0,1fr))_auto] lg:items-end">
+          <form id="tin-form" class="grid gap-3 px-5 pb-5 pt-2 sm:grid-cols-2 lg:grid-cols-[repeat(4,minmax(0,1fr))_auto] lg:items-end">
             <div><label class="label" for="t-client">Client</label>${clients.length
               ? `<select id="t-client" class="input" required>${clients.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("")}</select>`
               : `<input id="t-client" class="input" placeholder="No active client found" disabled>`}</div>
@@ -637,11 +740,12 @@
 
   /* ---------- system health ---------- */
   async function viewHealth() {
-    const [h, x] = await Promise.all([api("GET", EP.health, { accept: [503] }), api("GET", EP.excelHealth).catch(() => null)]);
+    const [h, x] = await Promise.all([getHealth(), api("GET", EP.excelHealth).catch(() => null)]);
     const state = (v) => {
       const t = String(v == null ? "" : v);
       if (t === "ok") return [CHIP.GOOD, "Working", ""];
       if (t === "unknown") return [CHIP.WARN, "Not checked", ""];
+      if (t === "not_used") return [CHIP.CANCELLED, "Not used here", ""];
       if (t === "no_clients_configured") return [CHIP.WARN, "No active client is set up", ""];
       if (t === "unavailable") return [CHIP.BAD, "Not working", "Could not connect."];
       return [CHIP.BAD, "Not working", t.replace(/^failed:?\s*/i, "").trim() || "The check failed. See the server logs for details."];
@@ -653,21 +757,116 @@
     };
     const prod = h.environment === "PRODUCTION";
     const html =
-      pageHead("System health", "Live checks of the services Eagle depends on.", `<button type="button" class="btn btn-ghost" data-act="reload">Run checks again</button>`) +
+      pageHead("System health", "Live checks of the services Eagle depends on.", `<button type="button" class="btn btn-ghost" data-act="recheck">Run checks again</button>`, "Assure") +
       `<section class="panel"><div class="panel-head"><h2 class="panel-title">Services</h2></div>
-        <div class="grid gap-3.5 px-[18px] pb-[18px] pt-2 sm:grid-cols-2 xl:grid-cols-3">
+        <div class="grid gap-3.5 px-5 pb-5 pt-2 sm:grid-cols-2 xl:grid-cols-3">
           ${card("Eagle middleware", h.middleware)}
-          ${card("Sage 200 database", h.sage200_odbc, h.sage200_db ? "Database " + h.sage200_db : "")}
-          ${card("FIRS API", h.firs_api, h.firs_url)}
-          ${card("Redis and Celery queue", h.redis)}
-          <div class="rounded-xl border border-line bg-sunken p-3.5"><h3 class="mb-2 font-display text-[15px] font-bold">FIRS environment</h3>${chip(prod ? CHIP.BAD : CHIP.WARN, prod ? "Production" : "Sandbox")}
-            <p class="mt-2 text-[13px] text-mute">${prod ? "Invoices are sent to the live FIRS system." : "Invoices go to the FIRS test system and are not legally issued."}</p></div>
+          ${card("Sage 200 database", h.sage200_odbc, h.sage200_odbc === "not_used" ? (DEMO ? "Sage runs on the client's own network. Eagle connects to it there, read only; the hosted demo has no route to it." : "No Sage 200 server is set for this client (Excel only).") : h.sage200_db ? "Database " + h.sage200_db : "")}
+          ${card(esc(PROVIDER) + " (Access Point Provider)", h.firs_api, "")}
+          ${card("Redis and Celery queue", h.redis, h.redis === "not_used" ? "The hosted demo does its work inside each request. Production adds Redis and Celery for queues, retries and schedules." : "")}
+          <div class="rounded-xl border border-line bg-sunken p-3.5"><h3 class="mb-2 font-display text-[15px] font-bold">NRS environment</h3>${chip(prod ? CHIP.BAD : CHIP.WARN, prod ? "Production" : "Sandbox")}
+            <p class="mt-2 text-[13px] text-mute">${prod ? "Invoices are sent to the live NRS system." : "Invoices go to the NRS test system and are not legally issued."}${SANDBOX_ONLY ? " Sandbox guard on: a live key is refused." : ""}</p></div>
           ${x ? card("Excel intake", x.status, num(x.folder_watches) + " folder watch" + (num(x.folder_watches) === 1 ? "" : "es") + ", " + num(x.email_configs) + " inbox" + (num(x.email_configs) === 1 ? "" : "es")) : ""}
         </div></section>`;
     return { html };
   }
 
-  const VIEW = { overview: viewOverview, invoices: viewInvoices, intake: viewIntake, tins: viewTins, health: viewHealth };
+  /* ---------- SI compliance: evidence for each System Integrator duty ---------- */
+  async function viewCompliance() {
+    const [cs, keys, tx, clients] = await Promise.all([
+      api("GET", EP.complianceStatus),
+      api("GET", EP.complianceKeys).catch(() => []),
+      api("GET", EP.transmissions, { params: { limit: 25 } }).catch(() => null),
+      getClients(),
+    ]);
+    const names = {};
+    clients.forEach((x) => { names[x.id] = x.name; });
+    const chainName = (id) => names[id] || (id === "global" ? "No client" : "Client " + String(id).slice(0, 8));
+    const chains = cs.audit_chains || [];
+    const intact = chains.every((x) => x.ok);
+    const records = chains.reduce((a, x) => a + num(x.records), 0);
+    const f = cs.findings || [];
+    const key = cs.signing_key;
+    const t = (tx && tx.totals) || { total: 0, accepted: 0, blocked: 0, failed: 0 };
+    const sev = (s) => (s === "error" ? chip(CHIP.BAD, "Error") : chip(CHIP.WARN, "Warning"));
+    const duty = (icon, title, text) =>
+      `<li class="flex gap-3.5"><span class="kpi-icon !h-9 !w-9 bg-clr-bg text-clr">${svg(icon)}</span><div><b class="block text-[14px]">${title}</b><span class="text-[13px] leading-snug text-mute">${text}</span></div></li>`;
+    const list = (tx && tx.recent) || [];
+
+    const html =
+      pageHead("SI compliance", "Live evidence for each System Integrator duty in NITDA's e-invoicing guideline.",
+        `<button type="button" class="btn btn-ghost" data-act="reload">Verify again</button>
+         <button type="button" class="btn" data-act="report">${svg("download")}Audit report (CSV)</button>`, "Assure") +
+      `<div class="flex flex-col gap-6">
+        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          ${kpi("shield", intact ? "bg-clr-bg text-clr" : "bg-fail-bg text-fail", "Audit trail", intact ? "Intact" : "Altered",
+              records ? records + " signed record" + (records === 1 ? "" : "s") + " in " + chains.length + " chain" + (chains.length === 1 ? "" : "s") + ", re-verified now" : "Starts with the first transmission")}
+          ${kpi("key", "bg-accent-soft text-accent", "Signing key", key ? esc(key.kid) : "Not yet", key ? esc(key.algorithm) + ", active since " + fDate(key.activated_at) : "Created on the first transmission")}
+          ${kpi("send", "bg-sub-bg text-sub", "Transmissions", t.total, t.accepted + " accepted, " + t.blocked + " stopped early, " + t.failed + " not accepted")}
+          ${kpi("alert", f.some((x) => x.severity === "error") ? "bg-fail-bg text-fail" : f.length ? "bg-pend-bg text-pend" : "bg-clr-bg text-clr", "Open findings", f.length, f.length ? "listed by the watchdog below" : "nothing needs attention")}
+        </div>
+
+        <div class="grid gap-6 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
+          <section class="panel" aria-labelledby="h-log">
+            <div class="panel-head"><div><h2 id="h-log" class="panel-title">Signed transmission log</h2><p class="mt-0.5 text-[13px] text-mute">Every attempt to send an invoice, including ones stopped by checks</p></div></div>
+            ${list.length
+              ? `<div class="mt-2 overflow-x-auto"><table class="w-full text-sm"><thead><tr><th class="th">Invoice</th><th class="th">Result</th><th class="th">Signed record</th></tr></thead><tbody>
+                 ${list.map((r) => `<tr><td class="td"><b class="whitespace-nowrap">${esc(r.invoice_number || "—")}</b><div class="mt-0.5 flex flex-wrap items-center gap-1.5 text-[12.5px] text-mute">${chip(SOURCE_CHIP[r.source] || "bg-can-bg text-can", r.source_label)} ${esc(fDT(r.recorded_at))}</div></td>
+                   <td class="td min-w-[220px]">${txState(r)}<div class="mt-1 line-clamp-2 break-all text-[12.5px] text-mute ${r.success ? "font-mono" : ""}">${esc(txDetail(r))}</div></td>
+                   <td class="td whitespace-nowrap font-mono text-[12px] text-mute" title="Entry hash ${esc(r.entry_hash)}">#${num(r.seq)} · ${esc(shortHash(r.entry_hash))}<div>key ${esc(String(r.key_id).slice(0, 12))}…</div></td></tr>`).join("")}
+                 </tbody></table></div>`
+              : empty("No transmissions yet", "Send an invoice and its signed record appears here.")}
+          </section>
+
+          <div class="flex flex-col gap-6">
+            <section class="panel" aria-labelledby="h-find">
+              <div class="panel-head"><h2 id="h-find" class="panel-title">Watchdog findings</h2></div>
+              ${f.length
+                ? `<ul class="m-0 mt-1 list-none p-0">${f.map((x) => `<li class="border-t border-line px-5 py-3"><div class="flex flex-wrap items-center gap-2">${sev(x.severity)}<b class="font-mono text-[12px]">${esc(x.code)}</b></div><div class="mt-1 text-[13px] text-mute">${esc(x.message)}</div></li>`).join("")}</ul>`
+                : empty("All clear", "No stuck, failed or unstamped invoices, and the audit trail verifies.")}
+            </section>
+            <section class="panel" aria-labelledby="h-chain">
+              <div class="panel-head"><h2 id="h-chain" class="panel-title">Audit chains</h2><small class="text-[13px] text-mute">one per client</small></div>
+              ${chains.length
+                ? `<ul class="m-0 mt-1 list-none p-0">${chains.map((x) => `<li class="flex flex-wrap items-center justify-between gap-2 border-t border-line px-5 py-3"><div class="min-w-0"><b class="block truncate">${esc(chainName(x.chain))}</b>
+                    <span class="font-mono text-[12px] text-mute">${num(x.records)} record${num(x.records) === 1 ? "" : "s"}, head #${num(x.head_seq)} · ${esc(shortHash(x.head_hash))}</span>
+                    ${(x.errors || []).length ? `<div class="mt-1 text-[12.5px] text-fail">${esc(x.errors[0])}</div>` : ""}</div>${x.ok ? chip(CHIP.GOOD, "Verified") : chip(CHIP.BAD, "Altered")}</li>`).join("")}</ul>`
+                : empty("No chains yet", "A chain starts with a client's first transmission.")}
+            </section>
+          </div>
+        </div>
+
+        <section class="panel" aria-labelledby="h-duty">
+          <div class="panel-head"><div><h2 id="h-duty" class="panel-title">System Integrator duties Eagle performs</h2><p class="mt-0.5 text-[13px] text-mute">NITDA National Regulatory Guideline for E-Invoicing, Appendix 1</p></div></div>
+          <ul class="m-0 grid list-none gap-5 p-5 sm:grid-cols-2 xl:grid-cols-3">
+            ${duty("shield", "Validation before sending", "Every invoice is checked against NRS rules first. Problems block it, with the reason shown.")}
+            ${duty("send", "Integration with an accredited APP", "Invoices reach NRS only through the Access Point Provider (" + esc(PROVIDER) + "), never directly.")}
+            ${duty("stamp", "NRS stamp check", "Each response is checked for the IRN, CSID and QR code. Missing stamps are flagged.")}
+            ${duty("key", "Tamper-evident records", "Every transmission is hash-chained and signed with ECDSA P-256. Any later edit fails verification.")}
+            ${duty("lock", "Data protection", "Client credentials are encrypted at rest. Sage is read only; access is by signed-in staff.")}
+            ${duty("clock", "Monitoring and alerts", "A watchdog finds stuck, failed or unstamped invoices and alerts the operator.")}
+            ${duty("chart", "Reporting", "Audit report by date and client, for the client, its auditors or the regulator.")}
+            ${duty("check", "SI identity on every record", "The SI name and NITDA licence number are stamped on each record (s.12(ii)).")}
+            ${SANDBOX_ONLY ? duty("alert", "Sandbox guard", "This deployment refuses to send with a live key, so a demo can never issue a real invoice.") : ""}
+          </ul>
+        </section>
+
+        <section class="panel" aria-labelledby="h-keys">
+          <div class="panel-head"><div><h2 id="h-keys" class="panel-title">Public signing keys</h2><p class="mt-0.5 text-[13px] text-mute">Give these to an auditor to check the signatures independently</p></div></div>
+          ${keys.length
+            ? `<div class="mt-2 overflow-x-auto"><table class="w-full text-sm"><thead><tr><th class="th">Key</th><th class="th">Status</th><th class="th">Active since</th><th class="th"></th></tr></thead><tbody>
+               ${keys.map((k) => `<tr><td class="td"><b class="font-mono text-[13px]">${esc(k.kid)}</b><div class="text-[12.5px] text-mute">${esc(k.algorithm)}</div></td>
+                 <td class="td">${k.status === "ACTIVE" ? chip(CHIP.GOOD, "Active") : k.status === "REVOKED" ? chip(CHIP.BAD, "Revoked") : chip(CHIP.CANCELLED, "Retired")}</td>
+                 <td class="td whitespace-nowrap text-[13px] text-mute">${esc(fDate(k.activated_at))}</td>
+                 <td class="td text-right"><button type="button" class="btn btn-ghost btn-sm" data-copy="${esc(k.public_key_pem)}" data-copy-label="Public key">Copy public key</button></td></tr>`).join("")}
+               </tbody></table></div>`
+            : empty("No key yet", "Eagle creates its signing key on the first transmission.")}
+        </section>
+      </div>`;
+    return { html };
+  }
+
+  const VIEW = { overview: viewOverview, invoices: viewInvoices, intake: viewIntake, tins: viewTins, compliance: viewCompliance, health: viewHealth };
 
 
   /* ---------- Excel file detail: every row and why it was or was not sent ---------- */
@@ -919,8 +1118,9 @@
     if (t.dataset.page) { S.f.page = Number(t.dataset.page); history.replaceState(null, "", filtersHash()); loadInvoices(); return; }
     if (t.dataset.tinpage) { S.tinPage = Number(t.dataset.tinpage); render(); return; }
     if (t.dataset.copy) {
-      try { await navigator.clipboard.writeText(t.dataset.copy); toast("IRN copied"); }
-      catch (er) { toast("Copying is blocked in this browser. Select the IRN and copy it by hand.", true); }
+      const what = t.dataset.copyLabel || "IRN";
+      try { await navigator.clipboard.writeText(t.dataset.copy); toast(what + " copied"); }
+      catch (er) { toast("Copying is blocked in this browser. Select the " + what + " and copy it by hand.", true); }
       return;
     }
     if (t.dataset.open) { openInvoice(t.dataset.open); return; }
@@ -928,11 +1128,21 @@
     const act = t.dataset.act;
     try {
       if (act === "reload") { render(); return; }
+      if (act === "recheck") { getHealth(true).then(renderPills).catch(() => {}); render(); return; }
       if (act === "template") {
         const blob = await api("GET", EP.excelTemplate, { blob: true });
         const a = document.createElement("a");
         a.href = URL.createObjectURL(blob);
         a.download = "LinkOptions_Invoice_Template.xlsx";
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+        return;
+      }
+      if (act === "report") {
+        const blob = await api("GET", EP.complianceReport, { blob: true, params: { format: "csv" } });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "eagle-compliance-report-" + new Date().toISOString().slice(0, 10) + ".csv";
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 4000);
         return;
@@ -970,6 +1180,25 @@
     const dark = document.documentElement.classList.toggle("dark");
     try { localStorage.setItem("eagle-theme", dark ? "dark" : "light"); } catch (e) { /* private mode */ }
   });
+  /* ---------- header: which NRS environment and APP this deployment uses ---------- */
+  function renderPills(h) {
+    const el = $("#env-pills");
+    if (!el) return;
+    const p = [];
+    if (h) {
+      p.push(h.environment === "PRODUCTION"
+        ? `<span class="pill !text-fail"><i class="bg-fail-solid"></i>NRS production</span>`
+        : `<span class="pill"><i class="bg-pend-solid"></i>NRS sandbox</span>`);
+    }
+    const appOk = h && h.firs_api === "ok";
+    p.push(`<span class="pill" title="${h ? (appOk ? "Reachable" : "Not reachable: " + esc(h.firs_api)) : "Checking"}"><i class="${!h ? "bg-can-solid" : appOk ? "bg-clr-solid" : "bg-fail-solid"}"></i>APP: ${esc(PROVIDER)}</span>`);
+    if (SANDBOX_ONLY) p.push(`<span class="pill hidden sm:inline-flex" title="Live keys are refused"><i class="bg-clr-solid"></i>Sandbox guard on</span>`);
+    if (DEMO) p.push(`<span class="pill hidden md:inline-flex"><i class="bg-accent"></i>Hosted demo</span>`);
+    el.innerHTML = p.join("");
+  }
+  renderPills(null);
+  getHealth().then(renderPills).catch(() => {});
+
   window.addEventListener("hashchange", route);
   route();
 })();
