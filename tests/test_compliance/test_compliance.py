@@ -4,6 +4,7 @@ checks, the signed audit chain, monitoring and reports.
 """
 
 import copy
+import secrets
 from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
@@ -19,11 +20,14 @@ from apps.firs.providers.base import ProviderStatus, SubmissionResult
 
 pytestmark = pytest.mark.django_db
 
+# Generated per run so no credential-looking literal sits in the source.
+FAKE_API_KEY = "NGA_TEST_" + secrets.token_hex(8)
+
 
 def make_company(**extra):
     from apps.core.models import ClientCompany
     defaults = dict(name="Acme Ltd", tin="12345678-0001", address="1 Marina, Lagos", email="a@acme.ng",
-                    mssql_server="S", mssql_database="D", firs_api_key="NGA_TEST_secret-key")
+                    mssql_server="S", mssql_database="D", firs_api_key=FAKE_API_KEY)
     defaults.update(extra)
     return ClientCompany.objects.create(**defaults)
 
@@ -80,11 +84,11 @@ class TestEncryptedCredentials:
 
     def test_stored_encrypted_read_plain(self):
         from apps.core.models import ClientCompany
-        company = make_company(mssql_password="s3cret")
+        company = make_company(mssql_password=secrets.token_urlsafe(12))
         stored = raw_column(ClientCompany, company.pk, "firs_api_key")
         assert stored.startswith("enc1:") and "NGA_TEST" not in stored
         assert raw_column(ClientCompany, company.pk, "mssql_password").startswith("enc1:")
-        assert ClientCompany.objects.get(pk=company.pk).firs_api_key == "NGA_TEST_secret-key"
+        assert ClientCompany.objects.get(pk=company.pk).firs_api_key == FAKE_API_KEY
 
     def test_legacy_plaintext_is_read_then_encrypted_on_save(self):
         from apps.core.models import ClientCompany
@@ -103,10 +107,10 @@ class TestEncryptedCredentials:
         with override_settings(FIELD_ENCRYPTION_KEYS=old):
             company = make_company()
         with override_settings(FIELD_ENCRYPTION_KEYS=f"{new},{old}"):
-            assert ClientCompany.objects.get(pk=company.pk).firs_api_key == "NGA_TEST_secret-key"
+            assert ClientCompany.objects.get(pk=company.pk).firs_api_key == FAKE_API_KEY
             call_command("encrypt_credentials", stdout=MagicMock())
         with override_settings(FIELD_ENCRYPTION_KEYS=new):
-            assert ClientCompany.objects.get(pk=company.pk).firs_api_key == "NGA_TEST_secret-key"
+            assert ClientCompany.objects.get(pk=company.pk).firs_api_key == FAKE_API_KEY
 
 
 # ── Signing keys ──────────────────────────────────────────────
@@ -334,7 +338,7 @@ class TestApi:
         from django.contrib.auth.models import User
         from rest_framework.test import APIClient
         client = APIClient()
-        client.force_authenticate(User.objects.create_user("u", password="p"))
+        client.force_authenticate(User.objects.create_user("u"))
         return client
 
     def test_requires_login(self):
@@ -363,14 +367,15 @@ class TestAdminSecrets:
     def test_blank_secret_keeps_stored_value_and_is_never_rendered(self):
         from django.forms.models import model_to_dict
         from apps.core.admin import ClientCompanyForm
-        company = make_company(mssql_password="db-pass")
+        db_password = secrets.token_urlsafe(12)
+        company = make_company(mssql_password=db_password)
         data = {k: v for k, v in model_to_dict(company).items() if v is not None}
         data.update(firs_api_key="", mssql_password="")
         form = ClientCompanyForm(data=data, instance=company)
         assert form.is_valid(), form.errors
         assert "NGA_TEST" not in str(form["firs_api_key"])
         saved = form.save()
-        assert saved.firs_api_key == "NGA_TEST_secret-key" and saved.mssql_password == "db-pass"
+        assert saved.firs_api_key == FAKE_API_KEY and saved.mssql_password == db_password
 
 
 @override_settings(SI_NAME="Eagle SI", SI_LICENCE_NUMBER="NITDA/SI/0042")
@@ -378,7 +383,7 @@ def test_dashboard_shows_si_licence():
     from django.contrib.auth.models import User
     from django.test import Client
     client = Client()
-    client.force_login(User.objects.create_user("staff", password="p", is_staff=True))
+    client.force_login(User.objects.create_user("staff", is_staff=True))
     body = client.get("/dashboard/").content.decode()
     assert "NITDA/SI/0042" in body and "Eagle SI" in body
 
